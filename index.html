@@ -287,17 +287,20 @@ select.num{background:var(--panel);border:1px solid var(--line2);color:var(--moo
     <div class="toolbar" id="cpdays"></div>
     <h2 class="sec">Kendi kuponun</h2>
     <div class="box" id="custombox">
-      <div class="crow"><span>Maç sayısı</span><div class="step"><button onclick="stepN(-1)">−</button><b id="cn">4</b><button onclick="stepN(1)">+</button></div></div>
-      <div class="crow"><span>Hedef toplam oran</span><input class="num" id="ct" type="number" step="0.1" min="1.2" value="5.00" inputmode="decimal" style="width:110px;text-align:right"></div>
-      <div class="crow"><span>Oran esnekliği</span><select id="ctol" class="num"><option value=".05">± %5</option><option value=".1" selected>± %10</option><option value=".15">± %15</option><option value=".25">± %25</option></select></div>
-      <div class="crow"><span>Seçim başına en az olasılık</span><select id="cmin" class="num"><option value=".08">%8 (skor için)</option><option value=".2">%20</option><option value=".35" selected>%35</option><option value=".5">%50</option><option value=".65">%65</option><option value=".75">%75</option></select></div>
-      <div style="font-size:12px;color:var(--dim);margin:10px 0 6px">Pazar türleri (boş bırakırsan karışık)</div>
+      <div class="crow"><span>Hedef toplam oran</span><input class="num" id="ct" type="number" step="any" min="1.05" value="10" inputmode="decimal" style="width:140px;text-align:right;font-size:17px"></div>
+      <div class="toolbar" style="margin:8px 0 2px" id="tquick">
+        <button class="chip" data-t="2">2</button><button class="chip" data-t="5">5</button><button class="chip" data-t="10">10</button><button class="chip" data-t="50">50</button>
+        <button class="chip" data-t="100">100</button><button class="chip" data-t="1000">1.000</button><button class="chip" data-t="5000">5.000</button><button class="chip" data-t="50000">50.000</button></div>
+      <div class="crow"><span>Maç sayısı</span><div class="step"><button onclick="stepN(-1)">−</button><b id="cn">Oto</b><button onclick="stepN(1)">+</button></div></div>
+      <div class="crow"><span>Seçim başına en yüksek oran</span><select id="cmax" class="num"><option value="2">2,00</option><option value="3">3,00</option><option value="5">5,00</option><option value="10" selected>10</option><option value="25">25</option><option value="100">100</option><option value="0">Sınırsız</option></select></div>
+      <div style="font-size:12px;color:var(--dim);margin:10px 0 6px">Kullanılacak pazarlar</div>
       <div class="toolbar" id="cgroups" style="margin:0">
         <button class="chip on" data-g="result">Maç sonucu</button><button class="chip on" data-g="goal">Gol A/Ü</button><button class="chip on" data-g="btts">KG</button>
-        <button class="chip" data-g="halves">İY / 2Y</button><button class="chip" data-g="corner">Korner</button><button class="chip" data-g="card">Kart</button>
-        <button class="chip" data-g="score">🎯 Skor</button><button class="chip" data-g="htft">İY/MS</button></div>
+        <button class="chip on" data-g="halves">İY / 2Y</button><button class="chip on" data-g="htft">İY/MS</button><button class="chip on" data-g="score">🎯 Skor</button>
+        <button class="chip" data-g="corner">Korner</button></div>
       <div class="crow" style="margin-top:8px"><span>Canlı maçlardan kur</span><button class="chip" id="clive">Kapalı</button></div>
       <button id="mkcustom" style="margin-top:12px;width:100%;padding:14px;border:0;border-radius:14px;background:var(--halo);color:#04060d;font:800 15px var(--font)">Kuponu oluştur</button>
+      <div style="font-size:11.5px;color:var(--faint);margin-top:8px;line-height:1.5">Sistem hedef oranın altına düşmeden, tutma ihtimali en yüksek kombinasyonu kurar ve farklı maçlardan 3 alternatif verir. Maç sayısı "Oto" ise en az riskli sayıyı kendisi seçer.</div>
     </div>
     <div class="cps" id="cpcustom" style="margin-top:12px"></div>
     <h2 class="sec">Hazır kuponlar</h2>
@@ -727,7 +730,7 @@ function couponBuild(entries, prof, bank) {
   for (const e of entries) { const m = e.match, mk = e.markets, od = e.odds || {};
     for (const key of keys) { const sels = mk[key]; if (!sels) continue;
       for (const sel in sels) { const p = +sels[sel]; if (p < prof.min_p || p > .97) continue; const book = (od[key] || {})[sel];
-        if (prof.need_odds && !book) continue; const fairO = 1 / p, price = book || +(fairO * .95).toFixed(2), edge = book ? p * book - 1 : null;
+        if (prof.need_odds && !book) continue; const fairO = 1 / p, price = book || bookPrice(p), edge = book ? p * book - 1 : null;
         if (book && edge < prof.min_edge) continue; if (price < 1.12) continue;
         cands.push({ match_id: m.id, home: m.home, away: m.away, league: m.league, start_ts: m.start_ts, minute: ["1H", "2H", "HT"].includes(m.status) ? m.minute : null,
           score: `${m.sh}-${m.sa}`, market: key, sel, p, odds: +price.toFixed(2), book: !!book, fair: fairO, edge }); } } }
@@ -767,6 +770,80 @@ function couponCustom(entries, o, bank) {
   const r = couponBuild(entries, prof, bank);
   if (!r.ok) r.reason = `${o.n} maçla ${o.target.toFixed(2)} orana (±%${Math.round(o.tol * 100)}) uyan kombinasyon bulunamadı. Maç sayısını, oranı ya da pazar türlerini değiştir.`;
   return r;
+}
+
+
+/* ═════════ HEDEF ORAN KUPONU ═════════
+   Problem: maç başına en fazla 1 seçim, toplam oran ≥ hedef, tutma ihtimali (Π p) en yüksek.
+   Çözüm: Lagrange gevşetmesi — her maç için skor = log p + μ·log oran; μ ikili aramayla
+   hedefi ancak geçecek en küçük değere ayarlanır (en az risk). Sonra yerel iyileştirme:
+   oranı hedefin altına düşürmeden olasılığı artıran değişimler denenir.
+   Maç sayısı "otomatik" ise 1..25 arası her sayı denenir, ihtimali en yüksek olan seçilir. */
+const ALL_GROUPS = ["result", "goal", "btts", "halves", "corner", "htft", "score"];
+/* Oran yoksa bahis sitesi gibi fiyatla: düşük ihtimalli seçimlerde marj artar (favori–sürpriz yanlılığı).
+   p=.70→1.38 · p=.50→1.79 · p=.20→4.0 · p=.05→14 · p=.01→61 */
+const bookPrice = p => +clamp(Math.pow(1 / p, .9) * .96, 1.01, 400).toFixed(2);
+const UNC = 1.15;   // model belirsizliği: amaç fonksiyonunda düşük ihtimaller ek cezalandırılır
+function targetCands(entries, groups, exclude, o_ = {}) {
+  const keys = [...new Set(groups.flatMap(g => CM[g] || []))], byM = new Map();
+  for (const e of entries) {
+    const m = e.match; if (exclude.has(m.id)) continue; const od = e.odds || {}, L = [];
+    for (const key of keys) { const sels = e.markets[key]; if (!sels) continue;
+      for (const sel in sels) { const p = +sels[sel]; if (!(p > .004 && p < .97)) continue;
+        const book = (od[key] || {})[sel], price = book || bookPrice(p); if (price < (o_.minLeg || 1.25) || price > (o_.maxLeg || 1e9)) continue;
+        L.push({ match_id: m.id, home: m.home, away: m.away, league: m.league, start_ts: m.start_ts, minute: isLive(m) ? m.minute : null, score: `${m.sh}-${m.sa}`,
+          market: key, sel, p, odds: +(+price).toFixed(2), book: !!book, edge: book ? p * book - 1 : null, lp: UNC * Math.log(p), lo: Math.log(price),
+          pen: key === "CS" ? .9 : key === "HTFT" ? .6 : /^(H|A)(OU|CRN)/.test(key) ? .15 : 0 }); } }
+    if (L.length) byM.set(m.id, L);
+  }
+  return byM;
+}
+/* Seçim değeri: olasılık (belirsizlik cezalı) − pazar cezası − dengesizlik cezası.
+   Dengesizlik: her seçimin oranı hedefin maç başına düşen payına (T^(1/n)) yakın olsun → doğal, dengeli kupon. */
+const legVal = (c, ell) => c.lp - c.pen - 1.6 * (c.lo - ell) ** 2 + (c.edge != null ? 1.5 * c.edge : 0);   // gerçek oranda değer varsa ödüllendir
+function solveN(byM, n, logT) {
+  const ids = [...byM.keys()]; if (ids.length < n) return null; const ell = logT / n;
+  const pickAt = mu => { const best = ids.map(id => { let b = null, bs = -1e9; for (const c of byM.get(id)) { const sc = legVal(c, ell) + mu * c.lo; if (sc > bs) { bs = sc; b = c; } } return [bs, b]; });
+    best.sort((a, b) => b[0] - a[0]); return best.slice(0, n).map(x => x[1]); };
+  const LO = sel => sel.reduce((a, c) => a + c.lo, 0);
+  let lo = 0, hi = 1, sel = pickAt(0);
+  if (LO(sel) >= logT) return refine(sel, byM, logT, ell);
+  while (LO(pickAt(hi)) < logT && hi < 4096) hi *= 2;
+  if (LO(pickAt(hi)) < logT) return null;
+  for (let k = 0; k < 40; k++) { const mid = (lo + hi) / 2; if (LO(pickAt(mid)) >= logT) hi = mid; else lo = mid; }
+  return refine(pickAt(hi), byM, logT, ell);
+}
+function refine(sel, byM, logT, ell) {   // hedefin altına düşmeden toplam değeri artıran tekli değişimler
+  sel = sel.slice(); let improved = true, guard = 0;
+  while (improved && guard++ < 60) { improved = false; let tot = sel.reduce((a, c) => a + c.lo, 0);
+    for (let i = 0; i < sel.length; i++) { const u = new Set(sel.map(c => c.match_id)); u.delete(sel[i].match_id); let best = null, bv = legVal(sel[i], ell);
+      for (const id of byM.keys()) { if (u.has(id)) continue;
+        for (const c of byM.get(id)) { if (tot - sel[i].lo + c.lo < logT) continue; const v = legVal(c, ell); if (v > bv + 1e-9) { bv = v; best = c; } } }
+      if (best) { tot += best.lo - sel[i].lo; sel[i] = best; improved = true; } } }
+  return sel;
+}
+function couponTarget(entries, o, bank) {
+  const T = Math.max(1.05, o.target), logT = Math.log(T), groups = o.groups.length ? o.groups : ALL_GROUPS, out = [], exclude = new Set();
+  const variants = o.variants || 3;
+  for (let v = 0; v < variants; v++) {
+    const byM = targetCands(entries, groups, exclude, { minLeg: 1.25, maxLeg: o.maxLeg || 1e9 }); if (!byM.size) break;
+    let best = null, bestN = 0, note = "";
+    const tryN = n => { const sel = solveN(byM, n, logT); if (!sel) return; const P = sel.reduce((a, c) => a * c.p, 1), S = sel.reduce((a, c) => a + legVal(c, logT / n), 0) / Math.sqrt(n);
+      if (!best || (o.n > 0 ? P > best.P : S > best.S)) { best = { sel, P, S }; bestN = n; } };
+    if (o.n > 0) { tryN(o.n); if (!best) { for (let n = o.n + 1; n <= Math.min(40, byM.size) && !best; n++) tryN(n); if (best) note = `${o.n} maçla bu orana ulaşılamadı; en az ${bestN} maç gerekti.`; } }
+    else { const na = Math.max(1, Math.ceil(logT / Math.log(1.85)));          // oto: seçim başına ~1,85 civarı, dengeli kupon
+      for (let n = Math.max(1, na - 1); n <= Math.min(na + 2, 40, byM.size); n++) tryN(n);
+      if (!best) for (let n = Math.min(na + 3, byM.size); n <= Math.min(40, byM.size) && !best; n++) tryN(n); }
+    if (!best) { if (!v) return [{ ok: false, name: "🛠 Senin Kuponun", reason: `Seçili günde ve pazarlarda ${T.toLocaleString("tr-TR")} orana ulaşacak kadar maç yok (${byM.size} maç). "Seçim başına en yüksek oran"ı artır, pazar türü ekle ya da başka gün seç.`, candidates: byM.size }]; break; }
+    const sel = best.sel.sort((a, b) => a.start_ts - b.start_ts), P = best.P, O = sel.reduce((a, c) => a * c.odds, 1), allBook = sel.every(c => c.book), ev = P * O - 1;
+    const kelly = allBook ? Math.max(0, ev / (O - 1)) * CFG.kelly : 0;
+    out.push({ ok: true, name: `🛠 Kupon ${"ABC"[v]} · ${sel.length} maç`, picks: sel, total_odds: +O.toFixed(2), prob: P, ev: allBook ? ev : null,
+      stake: +(Math.min(kelly, .03) * bank).toFixed(2), grade: allBook ? (ev > .05 ? "A" : ev >= 0 ? "B" : "C") : (P > .3 ? "B" : "C"),
+      odds_source: allBook ? "gerçek oran" : "oranlar model fiyatı (bahis şirketi oranı yoksa sitelerin marjına göre hesaplandı); kendi sitendeki oranla kontrol et", candidates: byM.size,
+      note: (note ? note + " " : "") + `Hedef ${T.toLocaleString("tr-TR")} → kupon ${(+O.toFixed(2)).toLocaleString("tr-TR")}. Bu oran için tutma ihtimali en yüksek kombinasyon; her maçtan tek seçim.` });
+    sel.forEach(c => exclude.add(c.match_id));   // sonraki alternatif farklı maçlarla
+  }
+  return out;
 }
 
 /* ───────── veri kaynakları ───────── */
@@ -1149,7 +1226,10 @@ const LocalAPI = {
       const entries = prof.live ? await this.entriesFor(0, true) : base.filter(e => !used.has(e.match.id));
       const c = couponBuild(entries, prof, bank); c.profile = p; if (c.ok && !prof.live) c.picks.forEach(x => used.add(x.match_id)); res.push(c); }
     return deep(res); },
-  async custom(o, bank, day = 0) { const entries = await this.entriesFor(day, !!o.live); const c = couponCustom(entries, o, bank); c.profile = "custom"; return deep([c]); },
+  async custom(o, bank, day = 0) {
+    let entries = await this.entriesFor(day, !!o.live), ext = "";
+    if (!o.live && entries.length < Math.max(o.n, 6) && day === 0) { entries = entries.concat(await this.entriesFor(1, false)); ext = "Bugün yeterli maç kalmadığı için yarının maçları da eklendi. "; }
+    const r = couponTarget(entries, o, bank); r.forEach(c => { c.profile = "custom"; if (ext && c.ok) c.note = ext + c.note; }); return deep(r); },
   accuracy() { const by = {}; for (const r of E.predres) (by[r[0] + ":" + r[1]] = by[r[0] + ":" + r[1]] || []).push(r);
     const mk = {}; for (const [k, rs] of Object.entries(by)) { const n = rs.length, br = rs.reduce((a, r) => a + (r[2] - r[4]) ** 2, 0) / n, base = rs.reduce((a, r) => a + r[4], 0) / n,
       ref = rs.reduce((a, r) => a + (base - r[4]) ** 2, 0) / n, ll = -rs.reduce((a, r) => a + Math.log(Math.max(1e-6, r[4] ? r[2] : 1 - r[2])), 0) / n,
@@ -1163,7 +1243,7 @@ async function localApi(u) {
   if (path.startsWith("/api/match/")) return LocalAPI.match(decodeURIComponent(path.slice(11)));
   if (path === "/api/fixtures") return LocalAPI.fixtures(+q.get("day") || 0);
   if (path === "/api/coupons") return LocalAPI.coupons((q.get("profiles") || "").split(",").filter(p => PROFILES[p]), +q.get("bankroll") || 1000, +q.get("day") || 0);
-  if (path === "/api/custom") return LocalAPI.custom({ n: +q.get("n") || 3, target: +q.get("target") || 3, tol: +q.get("tol") || .12, minP: +q.get("minp") || .3,
+  if (path === "/api/custom") return LocalAPI.custom({ n: +q.get("n") || 0, target: +q.get("target") || 3, maxLeg: +q.get("maxleg") || 1e9,
     groups: (q.get("groups") || "").split(",").filter(g => CM[g]), live: q.get("live") === "1" }, +q.get("bankroll") || 1000, +q.get("day") || 0);
   if (path === "/api/accuracy") return LocalAPI.accuracy();
   return {};
@@ -1646,14 +1726,15 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 
 
 /* ───────── kupon ekranı v2: gün seçimi, özel kupon, skor & İY/MS ───────── */
-const CP = { day: 0, n: 4, live: false };
+const CP = { day: 0, n: 0, live: false };
 const GUN = ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"];
 function dayLabel(off) { if (off === 0) return "Bugün"; if (off === 1) return "Yarın"; const d = new Date(Date.now() + off * 86400000); return `${GUN[d.getDay()]} ${d.getDate()}`; }
 function cpDays() {
   $("#cpdays").innerHTML = [0, 1, 2, 3, 4, 5, 6].map(o => `<button class="chip ${CP.day === o ? "on" : ""}" onclick="CP.day=${o};cpDays();$('#cps').innerHTML='';$('#cpcustom').innerHTML=''">${dayLabel(o)}</button>`).join("");
   for (const o of [2, 3, 4]) { const b = document.getElementById("fd" + o); if (b) b.textContent = dayLabel(o); }
 }
-function stepN(k) { CP.n = Math.max(1, Math.min(15, CP.n + k)); $("#cn").textContent = CP.n; }
+function stepN(k) { CP.n = Math.max(0, Math.min(30, CP.n + k)); $("#cn").textContent = CP.n || "Oto"; }
+$$("#tquick .chip").forEach(b => b.onclick = () => { $("#ct").value = b.dataset.t; });
 $$("#cgroups .chip").forEach(b => b.onclick = () => b.classList.toggle("on"));
 $("#clive").onclick = () => { CP.live = !CP.live; $("#clive").classList.toggle("on", CP.live); $("#clive").textContent = CP.live ? "Açık" : "Kapalı"; };
 function cpCard(c) {
@@ -1663,7 +1744,7 @@ function cpCard(c) {
      <div class="tm2">${p.minute != null ? `CANLI ${Math.floor(p.minute)}' · ${p.score}` : new Date(p.start_ts * 1000).toLocaleString("tr-TR", { weekday: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} · ${esc(p.league)}</div>
      <div class="bet">${esc(mlabel(p.market))}: ${esc(slabel(p.sel))}</div></div>
      <div><div class="od">${p.odds.toFixed(2)}</div><div class="pp">%${(p.p * 100).toFixed(p.p < .1 ? 1 : 0)} ${p.edge != null ? `· <span class="${p.edge > 0 ? "good" : "bad"}">${p.edge > 0 ? "+" : ""}${(p.edge * 100).toFixed(1)}%</span>` : "· adil"}</div></div></div>`).join("")}
-   <div class="cpf"><div><small>Toplam oran</small><b>${c.total_odds}</b></div><div><small>Tutma ihtimali</small><b>${pct(c.prob, c.prob < .01 ? 2 : 1)}</b></div>
+   <div class="cpf"><div><small>Toplam oran</small><b>${(+c.total_odds).toLocaleString("tr-TR")}</b></div><div><small>Tutma ihtimali</small><b>${c.prob >= .001 ? pct(c.prob, c.prob < .01 ? 2 : 1) : "1/" + Math.round(1 / c.prob).toLocaleString("tr-TR")}</b></div>
      <div><small>Beklenen değer</small><b class="${c.ev > 0 ? "good" : c.ev != null ? "bad" : ""}">${c.ev != null ? (c.ev > 0 ? "+" : "") + (c.ev * 100).toFixed(1) + "%" : "–"}</b></div>
      <div><small>Önerilen (¼ Kelly)</small><b>${c.ev != null ? c.stake : "–"}</b></div></div>
    <div class="note">${c.odds_source}. ${c.note} ${c.ev == null ? "Gerçek oran olmadan değer/miktar hesaplanmaz." : ""}</div></div>`;
@@ -1675,9 +1756,10 @@ async function loadCoupons() {
   $("#cps").innerHTML = cs.map(cpCard).join("") || `<div class="empty">Bu gün için maç bulunamadı.</div>`;
 }
 async function loadCustom() {
-  const g = $$("#cgroups .chip.on").map(b => b.dataset.g).join(","), t = parseFloat($("#ct").value) || 3;
-  $("#cpcustom").innerHTML = `<div class="empty">${CP.n} maçlık, ~${t.toFixed(2)} oranlı kupon aranıyor…</div>`;
-  const cs = await api(`/api/custom?n=${CP.n}&target=${t}&tol=${$("#ctol").value}&minp=${$("#cmin").value}&groups=${g}&live=${CP.live ? 1 : 0}&day=${CP.day}&bankroll=${$("#bank").value || 1000}`);
+  const g = $$("#cgroups .chip.on").map(b => b.dataset.g).join(","), tv = parseFloat(String($("#ct").value).replace(",", ".")) || 2;
+  $("#cpcustom").innerHTML = `<div class="empty">${dayLabel(CP.day)} · hedef ${tv.toLocaleString("tr-TR")} oran · ${CP.n || "otomatik"} maç — en güvenli kombinasyon aranıyor…</div>`;
+  await new Promise(r => setTimeout(r, 30));
+  const cs = await api(`/api/custom?n=${CP.n}&maxleg=${$("#cmax").value}&target=${tv}&groups=${g}&live=${CP.live ? 1 : 0}&day=${CP.day}&bankroll=${$("#bank").value || 1000}`);
   $("#cpcustom").innerHTML = cs.map(cpCard).join("");
 }
 $("#mkcp").onclick = loadCoupons;
