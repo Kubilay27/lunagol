@@ -748,7 +748,6 @@ async function jget(src, url, timeout = 9000) {
   }
   if (r.json) { h.ok++; h.last_ok = Date.now(); h.streak = 0; h.via = via; h.last_err = ""; return r.json; }
   h.fail++; h.streak++; h.last_err = r.err;
-  if (src === "sofascore" && h.streak >= 4 && !h.ok) h.disabled = true;
   return null;
 }
 const am2dec = v => { if (v == null) return null; const s = String(v).trim(); if (!s || /OFF|EVEN/i.test(s)) return /EVEN/i.test(s) ? 2 : null; const x = parseFloat(s); if (isNaN(x)) return null; return +(x > 0 ? 1 + x / 100 : 1 + 100 / Math.abs(x)).toFixed(3); };
@@ -799,6 +798,64 @@ function parseEspn(ev) {
   return m;
 }
 
+
+/* ───────── Sofascore (yedek / alternatif ana kaynak) ───────── */
+const SOFA_HOSTS = ["https://api.sofascore.com/api/v1", "https://www.sofascore.com/api/v1"];
+let sofaHost = 0;
+async function sget(path, timeout = 8000) {
+  for (let i = 0; i < SOFA_HOSTS.length; i++) {
+    const j = await jget("sofascore", SOFA_HOSTS[(sofaHost + i) % SOFA_HOSTS.length] + path, timeout);
+    if (j) { sofaHost = (sofaHost + i) % SOFA_HOSTS.length; return j; }
+  }
+  return null;
+}
+const SF_ST = { 0: "NS", 6: "1H", 7: "2H", 31: "HT", 41: "ET", 42: "ET", 33: "ET", 32: "ET", 34: "ET", 50: "PEN", 100: "FT", 110: "FT", 120: "FT", 60: "PST", 70: "CANC", 80: "PST", 90: "CANC", 91: "CANC", 93: "CANC" };
+function parseSofa(e) {
+  if ((e.tournament?.category?.sport?.slug || "football") !== "football") return null;
+  const st = e.status || {}; let status = SF_ST[st.code];
+  if (!status) status = { inprogress: "1H", finished: "FT", notstarted: "NS" }[st.type] || "NS";
+  const hs = e.homeScore || {}, as = e.awayScore || {}, t = e.time || {}, cps = t.currentPeriodStartTimestamp || 0;
+  let minute = 0;
+  if (["1H", "2H", "ET"].includes(status) && cps) {
+    const init = t.initial ?? { "1H": 0, "2H": 2700, ET: st.code === 41 ? 5400 : 6300 }[status];
+    minute = clamp((init + (Date.now() / 1000 - cps)) / 60, 0, { "1H": 60, "2H": 105, ET: 130 }[status]);
+  } else if (status === "HT") minute = 45; else if (status === "FT") minute = 90;
+  const ut = e.tournament?.uniqueTournament || {};
+  const m = { id: "s:" + e.id, eid: e.id, sid: e.id, src: "sofa", home: e.homeTeam?.name || "?", away: e.awayTeam?.name || "?",
+    home_id: e.homeTeam?.id, away_id: e.awayTeam?.id, league: ut.name || e.tournament?.name || "", country: e.tournament?.category?.name || "",
+    start_ts: e.startTimestamp || 0, status, minute: +minute.toFixed(2), sh: +(hs.current || 0), sa: +(as.current || 0),
+    ht_h: null, ht_a: null, stats: {}, momentum: [], incidents: [], odds: {}, form_h: "", form_a: "", src_scores: { sofascore: [+(hs.current || 0), +(as.current || 0)] } };
+  if (hs.period1 != null && !["NS", "1H"].includes(status)) { m.ht_h = +hs.period1; m.ht_a = +(as.period1 || 0); }
+  return m;
+}
+const SF_KEYS = { expectedGoals: "xg", ballPossession: "possession", totalShotsOnGoal: "shots", shotsOnGoal: "sot", shotsOffGoal: "shots_off",
+  blockedScoringAttempt: "blocked", totalShotsInsideBox: "shots_in_box", bigChanceCreated: "big_chances", cornerKicks: "corners",
+  yellowCards: "yellow", redCards: "red", fouls: "fouls", goalkeeperSaves: "saves", offsides: "offsides" };
+function sofaStats(j) {
+  const out = {};
+  for (const per of j?.statistics || []) if (per.period === "ALL") for (const g of per.groups || []) for (const it of g.statisticsItems || []) {
+    const k = SF_KEYS[it.key]; if (!k || out[k] || it.homeValue == null) continue; out[k] = [+it.homeValue, +it.awayValue]; }
+  return out;
+}
+const frac2dec = v => { if (typeof v === "number") return v; const [a, b] = String(v || "").split("/").map(Number); return a && b ? +(a / b + 1).toFixed(3) : null; };
+function sofaOdds(j) {
+  const r = {};
+  for (const mk of j?.markets || []) {
+    const n = String(mk.marketName || "").toLowerCase(), g = String(mk.choiceGroup || ""), ch = {};
+    for (const c of mk.choices || []) ch[c.name] = frac2dec(c.fractionalValue);
+    if (n === "full time" && ch["1"] && ch.X && ch["2"]) r["1X2"] = { "1": ch["1"], X: ch.X, "2": ch["2"] };
+    else if (n === "both teams to score" && ch.Yes) r.BTTS = { Y: ch.Yes, N: ch.No };
+    else if (n === "match goals" && g && ch.Over) r["OU" + g] = { O: ch.Over, U: ch.Under };
+    else if (n === "double chance" && ch["1X"]) r.DC = { "1X": ch["1X"], X2: ch.X2, "12": ch["12"] };
+  }
+  return r;
+}
+async function sofaTeamGames(tid) {
+  const j = await sget(`/team/${tid}/events/last/0`); if (!j) return null;
+  return (j.events || []).filter(e => e.status?.type === "finished").sort((a, b) => b.startTimestamp - a.startTimestamp).slice(0, 10)
+    .map(e => ({ homeTeamId: e.homeTeam?.id, homeTeamScore: e.homeScore?.current, awayTeamScore: e.awayScore?.current }));
+}
+
 /* ───────── yardımcı: takım adı eşleme (Sofascore zenginleştirme) ───────── */
 const TRm = { "ç": "c", "ğ": "g", "ı": "i", "ö": "o", "ş": "s", "ü": "u" };
 const normT = s => (s || "").toLowerCase().replace(/[çğıöşü]/g, c => TRm[c]).normalize("NFKD").replace(/[̀-ͯ]/g, "")
@@ -834,6 +891,12 @@ async function summWorker() {   // maç öncesi: son 5 maç skorları + oranlar 
   try {
     for (let k = 0; k < 3 && E.summQ.length; k++) {
       const eid = E.summQ.shift(); if (E.summ[eid]) continue;
+      const sm = [...E.matches.values(), ...E.tomorrow.values()].find(x => x.eid === eid);
+      if (sm && sm.src === "sofa") {
+        const [oj, gh, ga] = await Promise.all([sget(`/event/${eid}/odds/1/all`), sofaTeamGames(sm.home_id), sofaTeamGames(sm.away_id)]);
+        const games = {}; if (gh) games[sm.home_id] = gh; if (ga) games[sm.away_id] = ga;
+        E.summ[eid] = { games, odds: sofaOdds(oj), ts: Date.now() }; continue;
+      }
       const j = await jget("espn", `${ESPN}/summary?event=${eid}`); if (!j) continue;
       const box = j.boxscore || j, l5 = j.lastFiveGames || box.lastFiveGames || [], games = {};
       for (const t of l5) games[t.team?.id] = (t.events || []).map(e => ({ homeTeamId: e.homeTeamId, homeTeamScore: e.homeTeamScore, awayTeamScore: e.awayTeamScore }));
@@ -844,16 +907,26 @@ async function summWorker() {   // maç öncesi: son 5 maç skorları + oranlar 
     LS.set("summ", E.summ);
   } finally { E.summBusy = false; }
 }
+async function sofaDetails(live) {
+  const cand = live.filter(m => m.src === "sofa" && m.status !== "HT").sort((a, b) =>
+    ((E.live.get(b.id)?.next["10"].p || .3) * 3 + (Date.now() - (b._dts || 0)) / 60000) - ((E.live.get(a.id)?.next["10"].p || .3) * 3 + (Date.now() - (a._dts || 0)) / 60000)).slice(0, 8);
+  await Promise.all(cand.map(async m => {
+    const [st, gr] = await Promise.all([sget(`/event/${m.sid}/statistics`), Date.now() - (m._gts || 0) > 25000 ? sget(`/event/${m.sid}/graph`) : null]);
+    const x = sofaStats(st); if (Object.keys(x).length) { m.stats = x; m._dts = Date.now(); }
+    if (gr?.graphPoints) { m.momentum = m._mom = gr.graphPoints.map(p => [p.minute, p.value]); m._gts = Date.now(); }
+  }));
+}
 async function sofaEnrich(liveList) {
   const h = hl("sofascore"); if (h.disabled || !liveList.length) return;
-  const d = await jget("sofascore", `${SOFA}/sport/football/events/live`, 7000); if (!d) return;
+  if (hl("sofascore").streak >= 3 && E.cycle % 12) return;   // erişilemiyorsa seyrek dene
+  const d = await sget("/sport/football/events/live", 7000); if (!d) return;
   const evs = d.events || []; h.items_last = evs.length;
   for (const m of liveList) {
     if (!(m.id in E.sofaMap)) { let best = null, bs = 0; for (const e of evs) { const s = Math.min(tsim(m.home, e.homeTeam?.name), tsim(m.away, e.awayTeam?.name)); if (s > bs) { bs = s; best = e; } } E.sofaMap[m.id] = bs >= .74 ? best.id : null; }
   }
   const targets = liveList.filter(m => E.sofaMap[m.id]).sort((a, b) => (E.live.get(b.id)?.next["10"].p || 0) - (E.live.get(a.id)?.next["10"].p || 0)).slice(0, 6);
   await Promise.all(targets.map(async m => {
-    const id = E.sofaMap[m.id], [st, gr] = await Promise.all([jget("sofascore", `${SOFA}/event/${id}/statistics`, 7000), jget("sofascore", `${SOFA}/event/${id}/graph`, 7000)]);
+    const id = E.sofaMap[m.id], [st, gr] = await Promise.all([sget(`/event/${id}/statistics`, 7000), sget(`/event/${id}/graph`, 7000)]);
     if (gr?.graphPoints) m._mom = gr.graphPoints.map(p => [p.minute, p.value]);
     for (const per of st?.statistics || []) if (per.period === "ALL") for (const g of per.groups || []) for (const it of g.statisticsItems || []) {
       const k = { expectedGoals: "xg", bigChanceCreated: "big_chances", totalShotsInsideBox: "shots_in_box" }[it.key]; if (k && it.homeValue != null) (m._extra = m._extra || {})[k] = [+it.homeValue, +it.awayValue]; }
@@ -885,12 +958,21 @@ const isLive = m => ["1H", "HT", "2H", "ET", "PEN"].includes(m.status);
 
 async function cycle() {
   const t0 = performance.now(); E.cycle++;
-  const sb = await jget("espn", `${ESPN}/scoreboard`);
+  let list = null; E.primary = E.primary || "espn";
+  if (E.primary === "espn" || E.cycle % 30 === 0) {
+    const sb = await jget("espn", `${ESPN}/scoreboard`);
+    if (sb) { list = (sb.events || []).map(parseEspn).filter(Boolean); if (E.primary !== "espn") { E.primary = "espn"; E.matches.clear(); } }
+    else if (hl("espn").streak >= 2) E.primary = "sofa";
+  }
+  if (!list && E.primary === "sofa") {
+    const d = await sget("/sport/football/events/live");
+    if (d) { list = (d.events || []).map(parseSofa).filter(Boolean); hl("sofascore").items_last = list.length; }
+  }
   const goals = {};
-  if (sb) {
+  if (list) {
     const seen = new Set(); let nLive = 0;
-    for (const ev of sb.events || []) {
-      const nm = parseEspn(ev); if (!nm) continue; seen.add(nm.id); if (isLive(nm)) nLive++;
+    for (const nm of list) {
+      seen.add(nm.id); if (isLive(nm)) nLive++;
       const old = E.matches.get(nm.id);
       if (!old) { E.matches.set(nm.id, nm); continue; }
       const g = [];
@@ -899,16 +981,19 @@ async function cycle() {
         if (nm.sh < old.sh || nm.sa < old.sa) emit("var", { match_id: nm.id, home: nm.home, away: nm.away, score: `${nm.sh}-${nm.sa}`, minute: nm.minute });
       }
       const keep = { momentum: old.momentum, _mom: old._mom, _extra: old._extra, _done: old._done };
+      if (nm.src === "sofa") { keep.stats = old.stats; keep.incidents = old.incidents; }
       if (!Object.keys(nm.odds).length) nm.odds = old.odds;
       Object.assign(old, nm, keep);
       goals[old.id] = g;
       for (const x of g) emit("goal", { match_id: old.id, home: old.home, away: old.away, side: x.side, minute: x.minute, score: `${old.sh}-${old.sa}`, league: old.league });
       if (old.status === "FT") finish(old);
     }
-    hl("espn").items_last = nLive;
+    hl(E.primary === "sofa" ? "sofascore" : "espn").items_last = nLive;
+    if (E.primary === "sofa") for (const [k, m] of E.matches) if (isLive(m) && !seen.has(k) && m.src === "sofa") { m.status = "FT"; m.minute = Math.max(m.minute, 90); finish(m); }
   }
   const live = [...E.matches.values()].filter(isLive);
-  await sofaEnrich(live).catch(() => { });
+  if (E.primary === "sofa") await sofaDetails(live).catch(() => { });
+  else await sofaEnrich(live).catch(() => { });
   for (const m of live) {
     if (m._mom) m.momentum = m._mom; if (m._extra) Object.assign(m.stats, m._extra);
     const hist = E.hist.get(m.id) || []; E.hist.set(m.id, hist);
@@ -925,7 +1010,7 @@ async function cycle() {
     }
   }
   Calib.fit();
-  if (Date.now() - E.lastTomorrow > 15 * 60000) { E.lastTomorrow = Date.now(); loadTomorrow(); }
+  if (Date.now() - E.lastTomorrow > 15 * 60000 || (E.primary === "sofa" && !E._sofaFix)) { E.lastTomorrow = Date.now(); if (E.primary === "sofa") E._sofaFix = true; loadTomorrow(); }
   for (const m of E.matches.values()) if (m.status === "NS") ensurePre(m);
   summWorker();
   const cutoff = Date.now() / 1000 - 4 * 3600; for (const [k, m] of E.matches) if (m.status === "FT" && m.start_ts < cutoff) { E.matches.delete(k); E.hist.delete(k); E.track.delete(k); E.live.delete(k); }
@@ -933,7 +1018,16 @@ async function cycle() {
 }
 function ymd(d) { return d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0"); }
 async function loadTomorrow() {
-  const d = new Date(Date.now() + 86400000), j = await jget("espn", `${ESPN}/scoreboard?dates=${ymd(d)}`); if (!j) return;
+  const d = new Date(Date.now() + 86400000);
+  if (E.primary === "sofa") {
+    const iso = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    const t = new Date(), isoT = t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0");
+    const [jt, jn] = await Promise.all([sget(`/sport/football/scheduled-events/${isoT}`), sget(`/sport/football/scheduled-events/${iso}`)]);
+    for (const e of jt?.events || []) { const m = parseSofa(e); if (m && m.status === "NS" && !E.matches.has(m.id)) E.matches.set(m.id, m); }
+    if (jn) { E.tomorrow.clear(); for (const e of jn.events || []) { const m = parseSofa(e); if (m && m.status === "NS") E.tomorrow.set(m.id, m); } }
+    return;
+  }
+  const j = await jget("espn", `${ESPN}/scoreboard?dates=${ymd(d)}`); if (!j) return;
   E.tomorrow.clear(); for (const ev of j.events || []) { const m = parseEspn(ev); if (m) E.tomorrow.set(m.id, m); }
 }
 
@@ -942,7 +1036,7 @@ const deep = o => JSON.parse(JSON.stringify(o, (k, v) => typeof v === "number" ?
 function engCard(m) {
   const lv = E.live.get(m.id), pre = E.pre.get(m.id), oa = isLive(m) ? Alarms.openFor(m.id) : [];
   const c = { id: m.id, home: m.home, away: m.away, league: m.league, country: m.country, status: m.status, minute: m.minute, sh: m.sh, sa: m.sa,
-    ht: m.ht_h != null ? [m.ht_h, m.ht_a] : null, start_ts: m.start_ts, srcs: Object.keys(m.src_scores).concat(m._extra || m._mom ? ["sofascore"] : []),
+    ht: m.ht_h != null ? [m.ht_h, m.ht_a] : null, start_ts: m.start_ts, srcs: [...new Set(Object.keys(m.src_scores).concat(m._extra || m._mom ? ["sofascore"] : []))],
     corners: m.stats.corners || null, red: m.stats.red || null, alarm: oa.length ? oa[oa.length - 1] : null };
   if (lv) Object.assign(c, { p10: lv.next["10"].p, p5: lv.next["5"].p, xg: lv.xg, xg_proxy: lv.xg_proxy, press: [lv.pressure.h, lv.pressure.a], mom: lv.pressure.momentum });
   if (pre) { const k = pre.markets; c.pre = { "1": k["1X2"]["1"], X: k["1X2"].X, "2": k["1X2"]["2"], o25: k["OU2.5"].O, btts: k.BTTS.Y, lh: pre.params.lh, la: pre.params.la }; }
@@ -952,7 +1046,7 @@ const Health_snap = () => Object.fromEntries(Object.entries(Health).map(([k, h])
   last_ok_ago_s: h.last_ok ? (Date.now() - h.last_ok) / 1000 : null, last_err: h.disabled ? "bu ağdan erişilemiyor (devre dışı)" : h.last_err, via: h.via || null, blocked: h.disabled, items_last: h.items_last }]));
 const LocalAPI = {
   state() { const L = [...E.matches.values()].filter(isLive).sort((a, b) => (E.live.get(b.id)?.next["10"].p || 0) - (E.live.get(a.id)?.next["10"].p || 0));
-    return deep({ ts: Date.now() / 1000, cycle: E.cycle, cycle_ms: E.cycleMs, live: L.map(engCard), counts: { live: L.length, total: E.matches.size }, health: Health_snap() }); },
+    return deep({ ts: Date.now() / 1000, cycle: E.cycle, cycle_ms: E.cycleMs, live: L.map(engCard), counts: { live: L.length, total: E.matches.size }, health: Health_snap(), primary: E.primary }); },
   match(id) { const m = E.matches.get(id) || E.tomorrow.get(id); if (!m) return { error: "yok" }; const pre = ensurePre(m);
     if (!E.summ[m.eid] && !E.summQ.includes(m.eid)) { E.summQ.unshift(m.eid); summWorker(); }
     return deep({ match: m, card: engCard(m), pre: { params: pre.params, markets: pre.markets, rat_h: pre.rat_h, rat_a: pre.rat_a }, live: E.live.get(id) || null,
@@ -991,6 +1085,23 @@ async function engineLoop() {
   setTimeout(engineLoop, CFG.cycle);
 }
 
+/* ───────── bağlantı testi (hangi kaynak bu hattan açılıyor?) ───────── */
+async function connTest() {
+  const T = [["ESPN canlı", "https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard"],
+    ["ESPN (web)", "https://site.web.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard"],
+    ["Sofascore api", "https://api.sofascore.com/api/v1/sport/football/events/live"],
+    ["Sofascore www", "https://www.sofascore.com/api/v1/sport/football/events/live"],
+    ["Geçit-1", "https://api.allorigins.win/raw?url=" + encodeURIComponent("https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard")],
+    ["Geçit-2", "https://corsproxy.io/?url=" + encodeURIComponent("https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard")]];
+  return Promise.all(T.map(async ([name, url]) => {
+    const t0 = performance.now(); let cors = "", reach = "";
+    try { const r = await fetch(url, { cache: "no-store", credentials: "omit" }); cors = r.ok ? "✅ " + r.status : "⚠️ HTTP " + r.status; }
+    catch (e) { cors = "❌ engellendi"; }
+    if (!cors.startsWith("✅")) { try { await fetch(url, { mode: "no-cors", cache: "no-store" }); reach = "sunucuya ulaşılıyor (izin vermiyor)"; } catch (e) { reach = "sunucuya hiç ulaşılamıyor"; } }
+    return { name, cors, reach, ms: Math.round(performance.now() - t0) };
+  }));
+}
+
 </script>
 <script>
 
@@ -1004,10 +1115,11 @@ async function wakeToggle() {
 }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && wakeOn && !wakeLock) wakeToggle(); });
 function connBanner() {
-  const h = S.health.espn, el = document.getElementById("conn"); if (!el) return;
+  const el = document.getElementById("conn"); if (!el) return;
+  const h = S.primary === "sofa" ? S.health.sofascore : S.health.espn;
   const bad = h && (h.success_rate === 0 || (h.last_ok_ago_s != null && h.last_ok_ago_s > 60));
   el.style.display = bad ? "block" : "none";
-  if (bad) el.innerHTML = "Veri alınamıyor (" + (h.last_err || "bağlantı") + ").<br>Dosyayı <b>Chrome ile açtığından</b> emin ol — Claude/Telegram/WhatsApp önizlemeleri internete izin vermez. 10 sn'de bir yeniden deneniyor.";
+  if (bad) el.innerHTML = "Veri alınamıyor (" + (h.last_err || "bağlantı") + ")" + (S.primary === "sofa" ? " — Sofascore da cevap vermiyor." : " — Sofascore'a geçiliyor…") + "<br><a onclick='showConnTest()' style='color:#fff;text-decoration:underline;font-weight:700'>Bağlantı testini aç</a>";
 }
 
 /* Önizleme içinde mi açıldı? (Claude/uygulama önizlemeleri internete çıkışı engeller) */
@@ -1021,6 +1133,17 @@ function connBanner() {
     '<br><br><button id="sbx-go" style="margin-top:6px;padding:10px 16px;border-radius:12px;border:1px solid #2a3766;background:#121a34;color:#c9d1e6">Yine de devam et</button></div>';
   document.body.appendChild(o); document.getElementById("sbx-go").onclick = () => o.remove();
 })();
+
+async function showConnTest() {
+  let o = document.getElementById("ctest"); if (!o) { o = document.createElement("div"); o.id = "ctest";
+    o.style.cssText = "position:fixed;inset:0;z-index:95;background:rgba(4,6,13,.97);overflow:auto;padding:24px 16px;color:#c9d1e6;font:14px/1.5 Manrope,sans-serif"; document.body.appendChild(o); }
+  o.innerHTML = '<div style="max-width:460px;margin:0 auto"><b style="font-size:18px;color:#f3efe0">Bağlantı testi</b><div style="margin:8px 0 14px;color:#8590ad">Kaynaklar senin hattından deneniyor…</div></div>';
+  const R = await connTest();
+  o.innerHTML = '<div style="max-width:460px;margin:0 auto"><b style="font-size:18px;color:#f3efe0">Bağlantı testi</b><div style="margin:6px 0 14px;color:#8590ad">Ekran görüntüsü alıp Claude\'a gönder.</div>' +
+    R.map(r => '<div style="padding:10px 12px;margin-bottom:8px;border-radius:12px;background:#121a34;border:1px solid #2a3766"><b style="color:#f3efe0">' + r.name + '</b> <span style="float:right">' + r.cors + '</span><div style="font-size:12px;color:#8590ad">' + (r.reach || "çalışıyor") + ' · ' + r.ms + ' ms</div></div>').join("") +
+    '<div style="font-size:12px;color:#8590ad;margin:10px 0">Ana kaynak şu an: <b style="color:#f3efe0">' + (E.primary || "espn") + '</b></div>' +
+    '<button onclick="document.getElementById(\'ctest\').remove()" style="width:100%;padding:13px;border-radius:12px;border:0;background:#9ec8ff;color:#04060d;font-weight:800">Kapat</button></div>';
+}
 /* LUNAGOL — istemci */
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const S = { live: [], health: {}, events: [], filter: "all", q: "", day: 0, open: null, openTab: "an",
@@ -1079,7 +1202,7 @@ const slabel = s => ({ O: "Üst", U: "Alt", Y: "Var", N: "Yok", YOK: "Gol yok", 
 /* ───────── yerel motor bağlantısı ───────── */
 async function api(u) { return localApi(u); }
 function onTick(d) {
-  S.live = d.live; S.health = d.health; S.cycle = d.cycle; S.cycleMs = d.cycle_ms; connBanner();
+  S.live = d.live; S.health = d.health; S.cycle = d.cycle; S.cycleMs = d.cycle_ms; S.primary = d.primary; connBanner();
   header(); if (S.view === "live") renderLive();
   if (S.open) refreshSheet();
 }
