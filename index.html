@@ -322,7 +322,15 @@ const CFG = {
   win: 10, pM: 0.42, pH: 0.55, liftFloor: 0.34, lift: 1.6, minPress: 1.35, cooldown: 12, minRange: [6, 86],
   kelly: 0.25, maxPerLeague: 2, calibMin: 400,
 };
-const ESPN = "https://site.api.espn.com/apis/site/v2/sports/soccer/all";
+const ESPN_HOSTS = ["https://site.web.api.espn.com/apis/site/v2/sports/soccer/all", "https://site.api.espn.com/apis/site/v2/sports/soccer/all"];
+let espnHost = 0;
+async function eget(path, timeout = 9000) {   // çalışan ESPN adresini hatırla, diğerini yedek tut
+  for (let i = 0; i < ESPN_HOSTS.length; i++) {
+    const k = (espnHost + i) % ESPN_HOSTS.length, j = await jget("espn", ESPN_HOSTS[k] + path, timeout, i < ESPN_HOSTS.length - 1);
+    if (j) { espnHost = k; return j; }
+  }
+  return null;
+}
 const SOFA = "https://api.sofascore.com/api/v1";
 
 /* ───────── kalıcı depo ───────── */
@@ -740,10 +748,10 @@ async function tryFetch(url, timeout) {
     if (!r.ok) return { err: "HTTP " + r.status, status: r.status }; return { json: await r.json() };
   } catch (e) { clearTimeout(to); return { err: e.name === "AbortError" ? "zaman aşımı" : "bağlantı engellendi" }; }
 }
-async function jget(src, url, timeout = 9000) {
+async function jget(src, url, timeout = 9000, noBackup = false) {
   const h = hl(src); if (h.disabled) return null;
   let r = await tryFetch(url, timeout), via = "doğrudan";
-  if (!r.json && r.status !== 404 && src === "espn") {
+  if (!r.json && r.status !== 404 && src === "espn" && !noBackup) {
     for (const [name, fn] of BACKUP) { const b = await tryFetch(fn(url), timeout); if (b.json) { r = b; via = name; break; } }
   }
   if (r.json) { h.ok++; h.last_ok = Date.now(); h.streak = 0; h.via = via; h.last_err = ""; return r.json; }
@@ -897,7 +905,7 @@ async function summWorker() {   // maç öncesi: son 5 maç skorları + oranlar 
         const games = {}; if (gh) games[sm.home_id] = gh; if (ga) games[sm.away_id] = ga;
         E.summ[eid] = { games, odds: sofaOdds(oj), ts: Date.now() }; continue;
       }
-      const j = await jget("espn", `${ESPN}/summary?event=${eid}`); if (!j) continue;
+      const j = await eget(`/summary?event=${eid}`); if (!j) continue;
       const box = j.boxscore || j, l5 = j.lastFiveGames || box.lastFiveGames || [], games = {};
       for (const t of l5) games[t.team?.id] = (t.events || []).map(e => ({ homeTeamId: e.homeTeamId, homeTeamScore: e.homeTeamScore, awayTeamScore: e.awayTeamScore }));
       let odds = {}; for (const o of (j.odds || box.odds || j.pickcenter || box.pickcenter || [])) { odds = { ...parseOdds(o), ...odds }; }
@@ -960,7 +968,7 @@ async function cycle() {
   const t0 = performance.now(); E.cycle++;
   let list = null; E.primary = E.primary || "espn";
   if (E.primary === "espn" || E.cycle % 30 === 0) {
-    const sb = await jget("espn", `${ESPN}/scoreboard`);
+    const sb = await eget(`/scoreboard`);
     if (sb) { list = (sb.events || []).map(parseEspn).filter(Boolean); if (E.primary !== "espn") { E.primary = "espn"; E.matches.clear(); } }
     else if (hl("espn").streak >= 2) E.primary = "sofa";
   }
@@ -1027,7 +1035,7 @@ async function loadTomorrow() {
     if (jn) { E.tomorrow.clear(); for (const e of jn.events || []) { const m = parseSofa(e); if (m && m.status === "NS") E.tomorrow.set(m.id, m); } }
     return;
   }
-  const j = await jget("espn", `${ESPN}/scoreboard?dates=${ymd(d)}`); if (!j) return;
+  const j = await eget(`/scoreboard?dates=${ymd(d)}`); if (!j) return;
   E.tomorrow.clear(); for (const ev of j.events || []) { const m = parseEspn(ev); if (m) E.tomorrow.set(m.id, m); }
 }
 
