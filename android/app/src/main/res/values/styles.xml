@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Luna" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#ff04060d</item>
+        <item name="android:statusBarColor">#ff04060d</item>
+        <item name="android:navigationBarColor">#ff04060d</item>
+        <item name="android:colorAccent">#ff9ec8ff</item>
+    </style>
+</resources>

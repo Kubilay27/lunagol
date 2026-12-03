@@ -852,17 +852,30 @@ function hl(name) { return Health[name] = Health[name] || { name, ok: 0, fail: 0
 /* Her istek önce DOĞRUDAN gider (ESPN ve Sofascore tarayıcıya açık: Access-Control-Allow-Origin: *).
    Doğrudan başarısız olursa o istek için yedek geçit denenir; hiçbir yol kalıcı olarak değiştirilmez. */
 const BACKUP = [["geçit-1", u => "https://api.allorigins.win/raw?url=" + encodeURIComponent(u)], ["geçit-2", u => "https://corsproxy.io/?url=" + encodeURIComponent(u)]];
-async function tryFetch(url, timeout) {
+const NATIVE = typeof window !== "undefined" && !!window.LunaNative;
+const NF = {}; let nfId = 0;
+if (typeof window !== "undefined") window.__nf = (id, st, body) => { const r = NF[id]; if (r) { delete NF[id]; r({ status: st, body }); } };
+function nfetch(url, headers, timeout) {
+  return new Promise(res => { const id = ++nfId; NF[id] = res;
+    try { LunaNative.fetch(id, url, JSON.stringify(headers || {}), timeout); } catch (e) { delete NF[id]; res({ status: 0, body: "" }); return; }
+    setTimeout(() => { if (NF[id]) { delete NF[id]; res({ status: 0, body: "" }); } }, timeout + 3000); });
+}
+async function tryFetch(url, timeout, opt = {}) {
+  if (NATIVE) {   // APK: istek Android'den gider → CORS yok, özel başlık gönderilebilir
+    const r = await nfetch(url, opt.headers, timeout);
+    if (r.status === 200) { try { return { json: opt.text ? r.body : JSON.parse(r.body) }; } catch (e) { return { err: "bozuk yanıt" }; } }
+    return { err: r.status ? "HTTP " + r.status : "bağlantı yok", status: r.status };
+  }
   const ac = new AbortController(), to = setTimeout(() => ac.abort(), timeout);
   try { const r = await fetch(url, { signal: ac.signal, cache: "no-store", credentials: "omit" }); clearTimeout(to);
-    if (!r.ok) return { err: "HTTP " + r.status, status: r.status }; return { json: await r.json() };
+    if (!r.ok) return { err: "HTTP " + r.status, status: r.status }; return { json: opt.text ? await r.text() : await r.json() };
   } catch (e) { clearTimeout(to); return { err: e.name === "AbortError" ? "zaman aşımı" : "bağlantı engellendi" }; }
 }
-async function jget(src, url, timeout = 9000, noBackup = false) {
+async function jget(src, url, timeout = 9000, noBackup = false, opt = {}) {
   const h = hl(src); if (h.disabled) return null;
-  let r = await tryFetch(url, timeout), via = "doğrudan";
-  if (!r.json && r.status !== 404 && src === "espn" && !noBackup) {
-    for (const [name, fn] of BACKUP) { const b = await tryFetch(fn(url), timeout); if (b.json) { r = b; via = name; break; } }
+  let r = await tryFetch(url, timeout, opt), via = NATIVE ? "uygulama" : "doğrudan";
+  if (!NATIVE && !r.json && r.status !== 404 && src === "espn" && !noBackup) {
+    for (const [name, fn] of BACKUP) { const b = await tryFetch(fn(url), timeout, opt); if (b.json) { r = b; via = name; break; } }
   }
   if (r.json) { h.ok++; h.last_ok = Date.now(); h.streak = 0; h.via = via; h.last_err = ""; return r.json; }
   h.fail++; h.streak++; h.last_err = r.err;
@@ -907,7 +920,7 @@ function parseEspn(ev) {
     else if (d.yellowCard) { inc.push({ type: "yellow", minute: mn, side, player: who }); side === "h" ? ycH++ : ycA++; }
   }
   if (!stats.yellow && (ycH || ycA)) stats.yellow = [ycH, ycA]; if (!stats.red) stats.red = [rcH, rcA];
-  const m = { id: "e:" + ev.id, eid: ev.id, home: H.team?.displayName || H.team?.name || "?", away: A.team?.displayName || A.team?.name || "?",
+  const m = { id: "e:" + ev.id, eid: ev.id, src: "espn", home: H.team?.displayName || H.team?.name || "?", away: A.team?.displayName || A.team?.name || "?",
     home_id: H.team?.id, away_id: A.team?.id, league: prettyLeague(ev), country: "", start_ts: Math.floor(Date.parse(ev.date) / 1000),
     status, minute: +minute.toFixed(2), sh: parseInt(H.score) || 0, sa: parseInt(A.score) || 0, ht_h: null, ht_a: null,
     stats, momentum: [], incidents: inc, odds: parseOdds(c.odds?.[0]), form_h: H.form || "", form_a: A.form || "",
@@ -939,7 +952,7 @@ function parseSofa(e) {
     minute = clamp((init + (Date.now() / 1000 - cps)) / 60, 0, { "1H": 60, "2H": 105, ET: 130 }[status]);
   } else if (status === "HT") minute = 45; else if (status === "FT") minute = 90;
   const ut = e.tournament?.uniqueTournament || {};
-  const m = { id: "s:" + e.id, eid: e.id, sid: e.id, src: "sofa", home: e.homeTeam?.name || "?", away: e.awayTeam?.name || "?",
+  const m = { id: "s:" + e.id, eid: e.id, sid: e.id, src: "sofascore", home: e.homeTeam?.name || "?", away: e.awayTeam?.name || "?",
     home_id: e.homeTeam?.id, away_id: e.awayTeam?.id, league: ut.name || e.tournament?.name || "", country: e.tournament?.category?.name || "",
     start_ts: e.startTimestamp || 0, status, minute: +minute.toFixed(2), sh: +(hs.current || 0), sa: +(as.current || 0),
     ht_h: null, ht_a: null, stats: {}, momentum: [], incidents: [], odds: {}, form_h: "", form_a: "", src_scores: { sofascore: [+(hs.current || 0), +(as.current || 0)] } };
@@ -1016,6 +1029,85 @@ const SOURCES = [
 ];
 const isoDay = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 
+
+/* ───────── Flashscore (yalnız APK: x-fsign başlığı gerekiyor) ───────── */
+const FS_FEED = "https://local-global.flashscore.ninja/2/x/feed/";
+const FS_HDR = { "x-fsign": "SW9D1eZo", "Referer": "https://www.flashscore.com/", "Origin": "https://www.flashscore.com" };
+const FS_AC = { "1": "NS", "12": "1H", "38": "HT", "13": "2H", "3": "FT", "10": "FT", "11": "FT", "6": "ET", "7": "ET", "8": "PEN", "4": "PST", "5": "CANC", "9": "CANC", "54": "FT", "36": "PST", "37": "CANC" };
+function parseFs(text) {
+  const out = []; let league = "", country = "";
+  for (const rec of String(text || "").split("~")) {
+    if (!rec) continue; const f = {};
+    for (const part of rec.split("¬")) { const i = part.indexOf("÷"); if (i > 0) { const k = part.slice(0, i); if (!(k in f)) f[k] = part.slice(i + 1); } }
+    if ("ZA" in f) { const za = f.ZA || ""; const c = za.indexOf(":"); country = f.ZY || (c > 0 ? za.slice(0, c) : ""); league = c > 0 ? za.slice(c + 1).trim() : za; continue; }
+    if (!f.AA || !f.AE) continue;
+    let status = FS_AC[f.AC] || { "1": "NS", "2": "1H", "3": "FT" }[f.AB] || "NS";
+    const st = +f.AD || 0, sh = parseInt(f.AG) || 0, sa = parseInt(f.AH) || 0; let minute = 0;
+    const bx = parseInt(f.BX);
+    if (status === "1H") minute = bx > 0 ? bx - .5 : clamp((Date.now() / 1000 - st) / 60, 0, 50);
+    else if (status === "2H") minute = bx > 0 ? bx - .5 : clamp((Date.now() / 1000 - st) / 60 - 16, 45.5, 98);
+    else if (status === "HT") minute = 45; else if (status === "FT") minute = 90;
+    const m = { id: "f:" + f.AA, eid: f.AA, src: "flashscore", home: f.AE, away: f.AF, home_id: f.PX || null, away_id: f.PY || null,
+      league, country: country.replace(/\b\w/g, c => c).trim(), start_ts: st, status, minute, sh, sa,
+      ht_h: f.BA !== undefined && f.BA !== "" && !["NS", "1H"].includes(status) ? +f.BA : null, ht_a: f.BB !== undefined && f.BB !== "" && !["NS", "1H"].includes(status) ? +f.BB : null,
+      stats: {}, momentum: [], incidents: [], odds: {}, form_h: "", form_a: "", src_scores: { flashscore: [sh, sa] } };
+    out.push(m);
+  }
+  return out;
+}
+const fsDay = off => `${FS_FEED}f_1_${off}_3_en_1`;
+
+/* ───────── birleşik kaynaklar: hepsi aynı anda okunur, maçlar eşleştirilip birleştirilir ───────── */
+const PRIO = { sofascore: 4, espn: 3, flashscore: 2, livescore: 1 };
+const MSOURCES = [
+  { name: "flashscore", on: () => NATIVE, live: async () => { const t = await jget("flashscore", fsDay(0), 12000, true, { headers: FS_HDR, text: true }); return t ? parseFs(t) : null; },
+    day: async off => { const t = await jget("flashscore", fsDay(off), 12000, true, { headers: FS_HDR, text: true }); return t ? parseFs(t) : null; } },
+  { name: "espn", on: () => true, live: async () => { const j = await eget(`/scoreboard`); return j ? (j.events || []).map(parseEspn).filter(Boolean) : null; },
+    day: async off => { const j = await eget(`/scoreboard?dates=${ymd(new Date(Date.now() + off * 86400000))}`); return j ? (j.events || []).map(parseEspn).filter(Boolean) : null; } },
+  { name: "livescore", on: () => true, every: () => NATIVE ? 1 : 3,
+    live: async () => { const u = `${LS_BASE}/date/soccer/${ymd(new Date())}/0?MD=1`; const j = await jget("livescore", NATIVE ? u : viaGate(u), 12000, true); return j ? lsParse(j) : null; },
+    day: async off => { const u = `${LS_BASE}/date/soccer/${ymd(new Date(Date.now() + off * 86400000))}/0?MD=1`; const j = await jget("livescore", NATIVE ? u : viaGate(u), 12000, true); return j ? lsParse(j) : null; } },
+  { name: "sofascore", on: () => true, every: () => hl("sofascore").streak >= 3 ? 12 : 1,
+    live: async () => { const d = await sget("/sport/football/events/live"); return d ? (d.events || []).map(parseSofa).filter(Boolean) : null; },
+    day: async off => { const j = await sget(`/sport/football/scheduled-events/${isoDay(new Date(Date.now() + off * 86400000))}`); return j ? (j.events || []).map(parseSofa).filter(Boolean) : null; } },
+];
+const tok = s => normT(s).split(" ").filter(w => w.length > 2);
+function findTwin(nm, pool, tindex) {
+  const cand = new Set(); for (const w of tok(nm.home).concat(tok(nm.away))) for (const id of tindex.get(w) || []) cand.add(id);
+  let best = null, bs = 0;
+  for (const id of cand) { const m = pool.get(id); if (!m || (m.eids && m.eids[nm.src] != null)) continue;
+    if (m.start_ts && nm.start_ts && Math.abs(m.start_ts - nm.start_ts) > 3 * 3600) continue;
+    const sc = Math.min(tsim(m.home, nm.home), tsim(m.away, nm.away)); if (sc > bs) { bs = sc; best = m; } }
+  return bs >= .74 ? best : null;
+}
+function indexAdd(tindex, m) { for (const w of tok(m.home).concat(tok(m.away))) { let a = tindex.get(w); if (!a) tindex.set(w, a = []); a.push(m.id); } }
+function absorb(m, nm) {   // nm (bir kaynaktan) → m (birleşik maç)
+  m.eids = m.eids || {}; m.tids = m.tids || {}; m.srcs = m.srcs || {}; m._st = m._st || {};
+  m.eids[nm.src] = nm.eid; m.tids[nm.src] = [nm.home_id, nm.away_id];
+  m.srcs[nm.src] = { ts: Date.now(), status: nm.status, minute: nm.minute, sh: nm.sh, sa: nm.sa };
+  const lead = m._lead, fresh = lead && m.srcs[lead] && Date.now() - m.srcs[lead].ts < 45000;
+  if (!fresh || PRIO[nm.src] >= PRIO[lead] || (lead && nm.sh + nm.sa > m.sh + m.sa && ["1H", "2H", "ET"].includes(nm.status))) {
+    m.status = nm.status; m.minute = nm.minute; m.sh = nm.sh; m.sa = nm.sa; m._lead = nm.src;
+    if (nm.ht_h != null) { m.ht_h = nm.ht_h; m.ht_a = nm.ht_a; }
+  }
+  if (m.ht_h == null && nm.ht_h != null) { m.ht_h = nm.ht_h; m.ht_a = nm.ht_a; }
+  if (nm.stats && Object.keys(nm.stats).length) m._st[nm.src] = nm.stats;
+  m.stats = {}; for (const sname of Object.keys(m._st).sort((a, b) => PRIO[a] - PRIO[b])) Object.assign(m.stats, m._st[sname]);
+  if (nm.odds && Object.keys(nm.odds).length) m.odds = { ...(m.odds || {}), ...nm.odds };
+  if (nm.incidents && nm.incidents.length && PRIO[nm.src] >= PRIO[m._incSrc || "livescore"]) { m.incidents = nm.incidents; m._incSrc = nm.src; }
+  if (nm.form_h) { m.form_h = nm.form_h; m.form_a = nm.form_a; }
+  if (!m.country && nm.country) m.country = nm.country;
+  if ((!m.league || nm.src === "flashscore") && nm.league) m.league = nm.league;
+  m.src_scores = Object.fromEntries(Object.entries(m.srcs).map(([k, v]) => [k, [v.sh, v.sa]]));
+}
+function newMerged(nm) { const m = { ...nm, eids: {}, tids: {}, srcs: {}, _st: {}, odds: { ...(nm.odds || {}) }, stats: {}, momentum: [], incidents: [] }; absorb(m, nm); return m; }
+function mergeLists(lists) {   // ileri günler: kaynak listelerini tek haritada birleştir
+  const pool = new Map(), tindex = new Map();
+  for (const L of lists.sort((a, b) => PRIO[b.src] - PRIO[a.src])) for (const nm of L.items) {
+    const tw = findTwin(nm, pool, tindex); if (tw) absorb(tw, nm); else { const m = newMerged(nm); pool.set(m.id, m); indexAdd(tindex, m); } }
+  return pool;
+}
+
 /* ───────── yardımcı: takım adı eşleme (Sofascore zenginleştirme) ───────── */
 const TRm = { "ç": "c", "ğ": "g", "ı": "i", "ö": "o", "ş": "s", "ü": "u" };
 const normT = s => (s || "").toLowerCase().replace(/[çğıöşü]/g, c => TRm[c]).normalize("NFKD").replace(/[̀-ͯ]/g, "")
@@ -1030,51 +1122,53 @@ const r4 = x => typeof x === "number" ? Math.round(x * 1e4) / 1e4 : x;
 
 function emit(type, data) { const ev = { type, ts: Date.now() / 1000, data }; E.events.unshift(ev); if (E.events.length > 300) E.events.length = 300; if (window.onEvent) onEvent(ev); }
 
+function summKey(m) { const e = m.eids || {}; return e.espn != null ? "espn:" + e.espn : e.sofascore != null ? "sofascore:" + e.sofascore : null; }
 function teamRat(m, side) {
-  const s = E.summ[m.eid]; const tid = side === "h" ? m.home_id : m.away_id;
-  if (s && s.games && s.games[tid]?.length) return teamRatings(tid, s.games[tid]);
+  const k = summKey(m), s = k && E.summ[k];
+  if (s && s.games) { const tid = side === "h" ? s.hid : s.aid; if (s.games[tid]?.length) return teamRatings(tid, s.games[tid]); }
   return formOnly(side === "h" ? m.form_h : m.form_a);
 }
 function ensurePre(m) {
-  const s = E.summ[m.eid], odds = Object.keys(m.odds || {}).length ? m.odds : (s?.odds || {});
+  const k = summKey(m), s = k && E.summ[k], odds = Object.keys(m.odds || {}).length ? m.odds : (s?.odds || {});
   const ver = JSON.stringify([!!s, odds, m.form_h, m.form_a]); const cur = E.pre.get(m.id); if (cur && cur.ver === ver) return cur;
   const rh = teamRat(m, "h"), ra = teamRat(m, "a"), prm = prematch(rh, ra, Object.keys(odds).length ? odds : null);
   const sh = CFG.fhs, ht = grid(prm.lh * sh, prm.la * sh), h2 = grid(prm.lh * (1 - sh), prm.la * (1 - sh));
   const mk = goalMarkets(ht, h2, dixonColes(convolve(ht, h2), prm.lh, prm.la, CFG.rho));
   Object.assign(mk, countMarkets("CRN", prm.cor_h, prm.cor_a, [0, 0], CFG.crnR), countMarkets("CRD", prm.card_h, prm.card_a, [0, 0], CFG.crdR, [2.5, 3.5, 4.5, 5.5], [1.5, 2.5]));
   const p = { ver, params: prm, markets: mk, rat_h: rh, rat_a: ra, odds }; E.pre.set(m.id, p);
-  if (!s && !E.summQ.includes(m.eid) && m.start_ts - Date.now() / 1000 < 18 * 3600) E.summQ.push(m.eid);
+  if (k && !s && !E.summQ.some(q => q.k === k) && m.start_ts - Date.now() / 1000 < 18 * 3600) E.summQ.push({ k, m });
   return p;
 }
-async function summWorker() {   // maç öncesi: son 5 maç skorları + oranlar (yavaş kuyruk, önbellekli)
+async function summWorker() {   // maç öncesi: son maç skorları + oranlar (yavaş kuyruk, önbellekli)
   if (E.summBusy || !E.summQ.length) return; E.summBusy = true;
   try {
-    for (let k = 0; k < 3 && E.summQ.length; k++) {
-      const eid = E.summQ.shift(); if (E.summ[eid]) continue;
-      const sm = [...E.matches.values(), ...E.tomorrow.values()].find(x => x.eid === eid);
-      if (sm && sm.src === "livescore") { E.summ[eid] = { games: {}, odds: {}, ts: Date.now() }; continue; }
-      if (sm && sm.src === "sofa") {
-        const [oj, gh, ga] = await Promise.all([sget(`/event/${eid}/odds/1/all`), sofaTeamGames(sm.home_id), sofaTeamGames(sm.away_id)]);
-        const games = {}; if (gh) games[sm.home_id] = gh; if (ga) games[sm.away_id] = ga;
-        E.summ[eid] = { games, odds: sofaOdds(oj), ts: Date.now() }; continue;
+    for (let n = 0; n < 3 && E.summQ.length; n++) {
+      const { k, m } = E.summQ.shift(); if (E.summ[k]) continue;
+      const [src, eid] = [k.slice(0, k.indexOf(":")), k.slice(k.indexOf(":") + 1)], [hid, aid] = m.tids?.[src] || [];
+      if (src === "sofascore") {
+        const [oj, gh, ga] = await Promise.all([sget(`/event/${eid}/odds/1/all`), sofaTeamGames(hid), sofaTeamGames(aid)]);
+        if (!oj && !gh && !ga) continue;
+        const games = {}; if (gh) games[hid] = gh; if (ga) games[aid] = ga;
+        E.summ[k] = { games, odds: sofaOdds(oj), hid, aid, ts: Date.now() }; continue;
       }
       const j = await eget(`/summary?event=${eid}`); if (!j) continue;
       const box = j.boxscore || j, l5 = j.lastFiveGames || box.lastFiveGames || [], games = {};
       for (const t of l5) games[t.team?.id] = (t.events || []).map(e => ({ homeTeamId: e.homeTeamId, homeTeamScore: e.homeTeamScore, awayTeamScore: e.awayTeamScore }));
       let odds = {}; for (const o of (j.odds || box.odds || j.pickcenter || box.pickcenter || [])) { odds = { ...parseOdds(o), ...odds }; }
-      E.summ[eid] = { games, odds, ts: Date.now() };
+      E.summ[k] = { games, odds, hid, aid, ts: Date.now() };
     }
-    const cut = Date.now() - 2 * 86400000; for (const k in E.summ) if (E.summ[k].ts < cut) delete E.summ[k];
+    const cut = Date.now() - 2 * 86400000; for (const x in E.summ) if (E.summ[x].ts < cut || !x.includes(":")) delete E.summ[x];
     LS.set("summ", E.summ);
   } finally { E.summBusy = false; }
 }
 async function sofaDetails(live) {
-  const cand = live.filter(m => m.src === "sofa" && m.status !== "HT").sort((a, b) =>
+  if (hl("sofascore").streak >= 3 && E.cycle % 12) return;
+  const cand = live.filter(m => m.eids && m.eids.sofascore && m.status !== "HT").sort((a, b) =>
     ((E.live.get(b.id)?.next["10"].p || .3) * 3 + (Date.now() - (b._dts || 0)) / 60000) - ((E.live.get(a.id)?.next["10"].p || .3) * 3 + (Date.now() - (a._dts || 0)) / 60000)).slice(0, 8);
-  await Promise.all(cand.map(async m => {
-    const [st, gr] = await Promise.all([sget(`/event/${m.sid}/statistics`), Date.now() - (m._gts || 0) > 25000 ? sget(`/event/${m.sid}/graph`) : null]);
-    const x = sofaStats(st); if (Object.keys(x).length) { m.stats = x; m._dts = Date.now(); }
-    if (gr?.graphPoints) { m.momentum = m._mom = gr.graphPoints.map(p => [p.minute, p.value]); m._gts = Date.now(); }
+  await Promise.all(cand.map(async m => { const sid = m.eids.sofascore;
+    const [st, gr] = await Promise.all([sget(`/event/${sid}/statistics`), Date.now() - (m._gts || 0) > 25000 ? sget(`/event/${sid}/graph`) : null]);
+    const x = sofaStats(st); if (Object.keys(x).length) { m._st.sofascore = x; m.stats = {}; for (const k of Object.keys(m._st).sort((a, b) => PRIO[a] - PRIO[b])) Object.assign(m.stats, m._st[k]); m._dts = Date.now(); }
+    if (gr?.graphPoints) { m.momentum = gr.graphPoints.map(p => [p.minute, p.value]); m._gts = Date.now(); }
   }));
 }
 async function sofaEnrich(liveList) {
@@ -1119,43 +1213,41 @@ const isLive = m => ["1H", "HT", "2H", "ET", "PEN"].includes(m.status);
 
 async function cycle() {
   const t0 = performance.now(); E.cycle++;
-  let list = null; E.pi = E.pi || 0;
-  if (E.pi > 0 && E.cycle % 30 === 0) E.pi = 0;                     // ara ara en iyi kaynağı yeniden dene
-  for (let tries = 0; tries < SOURCES.length && !list; tries++) {
-    const src = SOURCES[E.pi];
-    if (src.slow && E.cycle % 3 && E.lastList && E.primary === src.name) { list = null; break; }   // geçitli kaynak: 30 sn'de bir
-    list = await src.live().catch(() => null);
-    if (list) { if (E.primary && E.primary !== src.name) { E.matches.clear(); E.hist.clear(); E.track.clear(); E.live.clear(); E.days = {}; } E.primary = src.name; E.lastList = Date.now(); break; }
-    E.pi = (E.pi + 1) % SOURCES.length;
-  }
-  const goals = {};
-  if (list) {
-    const seen = new Set(); let nLive = 0;
-    for (const nm of list) {
-      seen.add(nm.id); if (isLive(nm)) nLive++;
-      const old = E.matches.get(nm.id);
-      if (!old) { E.matches.set(nm.id, nm); continue; }
-      const g = [];
-      if (isLive(nm) || nm.status === "FT") {
-        for (let i = 0; i < nm.sh - old.sh; i++) g.push({ minute: nm.minute, side: "h" }); for (let i = 0; i < nm.sa - old.sa; i++) g.push({ minute: nm.minute, side: "a" });
-        if (nm.sh < old.sh || nm.sa < old.sa) emit("var", { match_id: nm.id, home: nm.home, away: nm.away, score: `${nm.sh}-${nm.sa}`, minute: nm.minute });
-      }
-      const keep = { momentum: old.momentum, _mom: old._mom, _extra: old._extra, _done: old._done };
-      if (nm.src === "sofa") { keep.stats = old.stats; keep.incidents = old.incidents; }
-      if (!Object.keys(nm.odds).length) nm.odds = old.odds;
-      Object.assign(old, nm, keep);
-      goals[old.id] = g;
-      for (const x of g) emit("goal", { match_id: old.id, home: old.home, away: old.away, side: x.side, minute: x.minute, score: `${old.sh}-${old.sa}`, league: old.league });
-      if (old.status === "FT") finish(old);
+  E.tindex = E.tindex || new Map(); E.idx = E.idx || new Map();
+  // 1) bütün kaynaklar aynı anda
+  const act = MSOURCES.filter(src => src.on() && (!src.every || E.cycle % src.every() === 0 || E.cycle === 1));
+  const res = await Promise.all(act.map(async src => [src.name, await src.live().catch(() => null)]));
+  const before = new Map(); for (const m of E.matches.values()) if (isLive(m) || m.status === "NS") before.set(m.id, [m.sh, m.sa, m.status]);
+  res.sort((x, y) => PRIO[x[0]] - PRIO[y[0]]);                     // düşük öncelik önce, yüksek öncelik en son yazar
+  let anyOk = false;
+  for (const [name, L] of res) {
+    if (!L) continue; anyOk = true; let nLive = 0;
+    for (const nm of L) {
+      if (isLive(nm)) nLive++;
+      const sk = nm.src + ":" + nm.eid; let id = E.idx.get(sk), m = id && E.matches.get(id);
+      if (!m) { m = findTwin(nm, E.matches, E.tindex); if (m) E.idx.set(sk, m.id); }
+      if (!m) { m = newMerged(nm); E.matches.set(m.id, m); E.idx.set(sk, m.id); indexAdd(E.tindex, m); continue; }
+      absorb(m, nm);
     }
-    hl(E.primary === "espn" ? "espn" : E.primary).items_last = nLive;
-    if (["sofascore", "livescore"].includes(E.primary)) for (const [k, m] of E.matches) if (isLive(m) && !seen.has(k)) { m.status = "FT"; m.minute = Math.max(m.minute, 90); finish(m); }
+    hl(name).items_last = nLive;
+  }
+  E.primary = res.filter(r => r[1]).map(r => r[0]).sort((x, y) => PRIO[y] - PRIO[x])[0] || E.primary || "—";
+  // 2) gol / VAR / bitiş tespiti (birleşik skor üzerinden)
+  const goals = {}, now = Date.now();
+  for (const m of E.matches.values()) {
+    const b = before.get(m.id); if (!b) continue;
+    if (isLive(m) || m.status === "FT") {
+      const g = []; for (let i = 0; i < m.sh - b[0]; i++) g.push({ minute: m.minute, side: "h" }); for (let i = 0; i < m.sa - b[1]; i++) g.push({ minute: m.minute, side: "a" });
+      if (m.sh < b[0] || m.sa < b[1]) emit("var", { match_id: m.id, home: m.home, away: m.away, score: `${m.sh}-${m.sa}`, minute: m.minute });
+      goals[m.id] = g;
+      for (const x of g) emit("goal", { match_id: m.id, home: m.home, away: m.away, side: x.side, minute: x.minute, score: `${m.sh}-${m.sa}`, league: m.league });
+    }
+    if (isLive(m) && anyOk) { const last = Math.max(...Object.values(m.srcs || {}).map(v => v.ts)); if (now - last > 180000) { m.status = "FT"; m.minute = Math.max(m.minute, 90); } }
+    if (m.status === "FT") finish(m);
   }
   const live = [...E.matches.values()].filter(isLive);
-  if (E.primary === "sofascore") await sofaDetails(live).catch(() => { });
-  else await sofaEnrich(live).catch(() => { });
+  await sofaDetails(live).catch(() => { });
   for (const m of live) {
-    if (m._mom) m.momentum = m._mom; if (m._extra) Object.assign(m.stats, m._extra);
     const hist = E.hist.get(m.id) || []; E.hist.set(m.id, hist);
     const last = hist[hist.length - 1];
     if (!last || JSON.stringify(last.stats) !== JSON.stringify(m.stats) || m.minute - last.minute >= 1) { hist.push({ minute: m.minute, stats: JSON.parse(JSON.stringify(m.stats)) }); if (hist.length > 400) hist.shift(); }
@@ -1171,20 +1263,17 @@ async function cycle() {
   }
   Calib.fit();
   if (Date.now() - E.lastTomorrow > 15 * 60000) { E.lastTomorrow = Date.now(); loadTomorrow(); }
-  if (E.primary === "sofascore" && !E._sofaToday) { E._sofaToday = true; SOURCES[2].day(new Date()).then(L => { for (const m of L || []) if (m.status === "NS" && !E.matches.has(m.id)) E.matches.set(m.id, m); }); }
-  for (const m of E.matches.values()) if (m.status === "NS") ensurePre(m);
   summWorker();
   const cutoff = Date.now() / 1000 - 4 * 3600; for (const [k, m] of E.matches) if (m.status === "FT" && m.start_ts < cutoff) { E.matches.delete(k); E.hist.delete(k); E.track.delete(k); E.live.delete(k); }
   E.cycleMs = Math.round(performance.now() - t0);
 }
 function ymd(d) { return d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0"); }
-async function loadDay(off) {        // off: 1..6 gün sonrası — ana kaynaktan, olmazsa sıradakilerden
+async function loadDay(off) {        // off: 1..7 gün sonrası — bütün kaynaklardan birleştirilmiş fikstür
   E.days = E.days || {}; const c = E.days[off]; if (c && Date.now() - c.ts < 20 * 60000) return c.map;
-  const d = new Date(Date.now() + off * 86400000);
-  const order = [SOURCES.findIndex(s => s.name === E.primary), 0, 1, 2, 3].filter((v, i, a) => v >= 0 && a.indexOf(v) === i);
-  for (const i of order) { const L = await SOURCES[i].day(d).catch(() => null);
-    if (L && L.length) { const map = new Map(); for (const m of L) if (m.status === "NS") map.set(m.id, m); E.days[off] = { ts: Date.now(), map }; return map; } }
-  return c ? c.map : new Map();
+  const lists = (await Promise.all(MSOURCES.filter(s => s.on() && !(s.name === "sofascore" && hl("sofascore").streak >= 3))
+    .map(async s => ({ src: s.name, items: ((await s.day(off).catch(() => null)) || []).filter(m => m.status === "NS") })))).filter(l => l.items.length);
+  if (!lists.length) return c ? c.map : new Map();
+  const map = mergeLists(lists); E.days[off] = { ts: Date.now(), map }; return map;
 }
 async function loadTomorrow() { const m = await loadDay(1); E.tomorrow = m; }
 
@@ -1193,7 +1282,7 @@ const deep = o => JSON.parse(JSON.stringify(o, (k, v) => typeof v === "number" ?
 function engCard(m) {
   const lv = E.live.get(m.id), pre = E.pre.get(m.id), oa = isLive(m) ? Alarms.openFor(m.id) : [];
   const c = { id: m.id, home: m.home, away: m.away, league: m.league, country: m.country, status: m.status, minute: m.minute, sh: m.sh, sa: m.sa,
-    ht: m.ht_h != null ? [m.ht_h, m.ht_a] : null, start_ts: m.start_ts, srcs: [...new Set(Object.keys(m.src_scores).concat(m._extra || m._mom ? ["sofascore"] : []))],
+    ht: m.ht_h != null ? [m.ht_h, m.ht_a] : null, start_ts: m.start_ts, srcs: Object.keys(m.srcs || m.src_scores || {}),
     corners: m.stats.corners || null, red: m.stats.red || null, alarm: oa.length ? oa[oa.length - 1] : null };
   if (lv) Object.assign(c, { p10: lv.next["10"].p, p5: lv.next["5"].p, xg: lv.xg, xg_proxy: lv.xg_proxy, press: [lv.pressure.h, lv.pressure.a], mom: lv.pressure.momentum });
   if (pre) { const k = pre.markets; c.pre = { "1": k["1X2"]["1"], X: k["1X2"].X, "2": k["1X2"]["2"], o25: k["OU2.5"].O, btts: k.BTTS.Y, lh: pre.params.lh, la: pre.params.la }; }
@@ -1205,12 +1294,12 @@ const LocalAPI = {
   state() { const L = [...E.matches.values()].filter(isLive).sort((a, b) => (E.live.get(b.id)?.next["10"].p || 0) - (E.live.get(a.id)?.next["10"].p || 0));
     return deep({ ts: Date.now() / 1000, cycle: E.cycle, cycle_ms: E.cycleMs, live: L.map(engCard), counts: { live: L.length, total: E.matches.size }, health: Health_snap(), primary: E.primary }); },
   match(id) { let m = E.matches.get(id) || E.tomorrow.get(id); if (!m && E.days) for (const k in E.days) { m = E.days[k].map.get(id); if (m) break; } if (!m) return { error: "yok" }; const pre = ensurePre(m);
-    if (!E.summ[m.eid] && !E.summQ.includes(m.eid)) { E.summQ.unshift(m.eid); summWorker(); }
+    const sk = summKey(m); if (sk && !E.summ[sk] && !E.summQ.some(q => q.k === sk)) { E.summQ.unshift({ k: sk, m }); summWorker(); }
     return deep({ match: m, card: engCard(m), pre: { params: pre.params, markets: pre.markets, rat_h: pre.rat_h, rat_a: pre.rat_a }, live: E.live.get(id) || null,
       track: E.track.get(id) || [], alarms: Alarms.list.filter(a => a.match_id === id).reverse() }); },
   async fixtures(day) { const src = day ? await loadDay(day) : E.matches; const now = Date.now() / 1000;
     const L = [...src.values()].filter(m => m.status === "NS" && m.start_ts > now - 600).sort((a, b) => a.start_ts - b.start_ts || a.league.localeCompare(b.league));
-    return deep(L.slice(0, 400).map(m => { const pre = ensurePre(m), c = engCard(m), k = pre.markets;
+    return deep(L.slice(0, 6000).map(m => { const pre = ensurePre(m), c = engCard(m), k = pre.markets;
       c.mk = {}; for (const x of ["1X2", "OU2.5", "OU1.5", "OU3.5", "BTTS", "HTBTTS", "H2BTTS", "HTOU0.5", "HTOU1.5", "CRN9.5", "CRD4.5", "HTFT", "CS"]) c.mk[x] = k[x];
       c.corner_exp = +(pre.params.cor_h + pre.params.cor_a).toFixed(2); c.odds = pre.odds; c.src = pre.params.lambda_src; c.form = [pre.rat_h?.form, pre.rat_a?.form]; return c; })); },
   async entriesFor(day, live) {
@@ -1722,7 +1811,7 @@ addEventListener("keydown", e => { if (e.key === "Escape") closeSheet(); });
 
 setInterval(() => { if (S.view === "fix") loadFix(); }, 60000);
 engineLoop();
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator && !window.LunaNative) navigator.serviceWorker.register("sw.js").catch(() => {});
 
 
 /* ───────── kupon ekranı v2: gün seçimi, özel kupon, skor & İY/MS ───────── */
@@ -1765,6 +1854,36 @@ async function loadCustom() {
 $("#mkcp").onclick = loadCoupons;
 $("#mkcustom").onclick = loadCustom;
 cpDays();
+
+/* ───────── APK köprüsü: yerel bildirim + ekran açık ───────── */
+if (window.LunaNative) {
+  notify = async function (title, body) { try { LunaNative.notify(String(title), String(body), ""); } catch (e) { } };
+  wakeToggle = function () { wakeOn = !wakeOn; try { LunaNative.keepScreen(wakeOn); } catch (e) { } header(); };
+}
+
+/* ───────── bülten: binlerce maç için sayfalı liste ───────── */
+let FIXLIM = 300;
+renderFix = function () {
+  const q = ($("#qf").value || "").toLowerCase();
+  const L = S.fixtures.filter(f => !q || (f.home + f.away + f.league + f.country).toLowerCase().includes(q));
+  if (!L.length) { $("#fix").innerHTML = `<div class="empty">Bülten yükleniyor ya da maç yok.</div>`; return; }
+  let html = `<div style="font-size:12px;color:var(--dim);padding:8px 12px">${L.length.toLocaleString("tr-TR")} maç · ${new Set(L.map(f => f.league)).size} lig</div>
+    <div class="fxr head"><span>Saat</span><span>Maç</span><span class="pc">1</span><span class="pc">X</span><span class="pc">2</span><span class="pc">2.5Ü</span><span class="pc hm">KG</span><span class="pc hm">İY KG</span><span class="pc hm">Korner</span></div>`;
+  let lg = "";
+  for (const f of L.slice(0, FIXLIM)) {
+    if (f.league !== lg) { lg = f.league; html += `<div class="lgh">${esc(f.country)}${f.country ? " · " : ""}${esc(f.league)}</div>`; }
+    const k = f.mk;
+    html += `<div class="fxr" onclick="openMatch('${f.id}')"><span class="t">${hhmm(f.start_ts)}</span>
+      <span class="mt"><b>${esc(f.home)} – ${esc(f.away)}</b><small>${f.srcs.length > 1 ? "✓" + f.srcs.length + " kaynak · " : ""}${esc(f.src)}</small></span>
+      <span class="pc" style="${heat(k["1X2"]["1"])}">${pct(k["1X2"]["1"])}</span><span class="pc" style="${heat(k["1X2"].X)}">${pct(k["1X2"].X)}</span>
+      <span class="pc" style="${heat(k["1X2"]["2"])}">${pct(k["1X2"]["2"])}</span><span class="pc" style="${heat(k["OU2.5"].O)}">${pct(k["OU2.5"].O)}</span>
+      <span class="pc hm" style="${heat(k.BTTS.Y)}">${pct(k.BTTS.Y)}</span><span class="pc hm" style="${heat(k.HTBTTS.Y)}">${pct(k.HTBTTS.Y)}</span>
+      <span class="pc hm">${f.corner_exp}</span></div>`;
+  }
+  if (L.length > FIXLIM) html += `<button class="chip" style="width:100%;margin:10px 0;padding:12px" onclick="FIXLIM+=400;renderFix()">Daha fazla göster (${(L.length - FIXLIM).toLocaleString("tr-TR")} maç daha)</button>`;
+  $("#fix").innerHTML = html;
+};
+$("#qf").oninput = () => { FIXLIM = 300; renderFix(); };
 
 </script>
 </body>

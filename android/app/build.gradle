@@ -1,0 +1,14 @@
+plugins { id "com.android.application" }
+android {
+    namespace "com.xerport.lunagol"
+    compileSdk 34
+    defaultConfig {
+        applicationId "com.xerport.lunagol"
+        minSdk 24
+        targetSdk 34
+        versionCode 2
+        versionName "2.0"
+    }
+    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.debug } }   // imza: derleme ortamında saklanan anahtar (depoya girmez)
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
