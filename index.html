@@ -1138,7 +1138,14 @@ const PRIO = { sofascore: 4, espn: 3, flashscore: 2, livescore: 1 };
 const MSOURCES = [
   { name: "flashscore", on: () => NATIVE, live: async () => { const t = await jget("flashscore", fsDay(0), 12000, true, { headers: FS_HDR, text: true }); return t ? parseFs(t) : null; },
     day: async off => { const t = await jget("flashscore", fsDay(off), 12000, true, { headers: FS_HDR, text: true }); return t ? parseFs(t) : null; } },
-  { name: "espn", on: () => true, live: async () => { const j = await eget(`/scoreboard`); return j ? (j.events || []).map(parseEspn).filter(Boolean) : null; },
+  { name: "espn", on: () => true, live: async () => {
+      const today = ymd(new Date()), need = E.cycle % 30 === 1 || !E.espnToday || E.espnToday.d !== today || E.espnToday.live;
+      const [a, b] = await Promise.all([eget(`/scoreboard`), need ? eget(`/scoreboard?dates=${today}`) : null]);
+      if (b) { const bid = new Set((a?.events || []).map(e => e.id)); E.espnToday = { d: today, ev: b.events || [] };
+        E.espnToday.live = E.espnToday.ev.some(e => !bid.has(e.id) && (e.status?.type?.state || e.competitions?.[0]?.status?.type?.state) === "in"); } if (!a && !b) return null;
+      const seen = new Set(), ev = [];
+      for (const e of [...(a?.events || []), ...(E.espnToday?.d === today ? E.espnToday.ev : [])]) if (!seen.has(e.id)) { seen.add(e.id); ev.push(e); }
+      return ev.map(parseEspn).filter(Boolean); },
     day: async off => { const j = await eget(`/scoreboard?dates=${ymd(new Date(Date.now() + off * 86400000))}`); return j ? (j.events || []).map(parseEspn).filter(Boolean) : null; } },
   { name: "livescore", on: () => true, every: () => NATIVE ? 1 : 15,
     live: async () => { const u = `${LS_BASE}/date/soccer/${ymd(new Date())}/0?MD=1`; const j = await jget("livescore", NATIVE ? u : viaGate(u), 12000, true); return j ? lsParse(j) : null; },
@@ -1192,13 +1199,19 @@ function tsim(a, b) { a = normT(a); b = normT(b); if (!a || !b) return 0; if (a 
   const A = new Set(a.split(" ")), B = new Set(b.split(" ")); let i = 0; A.forEach(x => B.has(x) && i++); return i / new Set([...A, ...B]).size; }
 
 /* ───────── ana motor ───────── */
-const E = { matches: new Map(), tomorrow: new Map(), pre: new Map(), live: new Map(), hist: new Map(), track: new Map(), events: [], summ: Object.fromEntries(Object.entries(LS.get("summ", {})).filter(([k, v]) => !k.startsWith("espn:") || v.v === 2)),
+const E = { matches: new Map(), tomorrow: new Map(), pre: new Map(), live: new Map(), hist: new Map(), track: new Map(), events: [], summ: Object.fromEntries(Object.entries(LS.get("summ", {})).filter(([k, v]) => !k.startsWith("espn:") || v.v === 3)),
   cycle: 0, cycleMs: 0, sofaMap: {}, logged: LS.get("logged", {}), predres: LS.get("predres", []), lastTomorrow: 0, summQ: [], summBusy: false, srcBuf: {}, srcBusy: {}, sdBusy: false };
 const r4 = x => typeof x === "number" ? Math.round(x * 1e4) / 1e4 : x;
 
 function emit(type, data) { const ev = { type, ts: Date.now() / 1000, data }; E.events.unshift(ev); if (E.events.length > 300) E.events.length = 300; if (window.onEvent) onEvent(ev); }
 
 function summKey(m) { const e = m.eids || {}; return e.espn != null ? "espn:" + e.espn : e.sofascore != null ? "sofascore:" + e.sofascore : null; }
+async function espnTable(slug) {   // lig puan tablosu (sezon attığı / yediği) — lig başına 6 saatte bir
+  E.tabs = E.tabs || LS.get("tabs", {}); const c = E.tabs[slug]; if (c && Date.now() - c.ts < 6 * 3600000) return c.tab;
+  const j = await jget("espn", `https://site.web.api.espn.com/apis/v2/sports/soccer/${slug}/standings`, 9000, true);
+  let tab = null; try { tab = parseTable(j); } catch (e) { }
+  E.tabs[slug] = { ts: Date.now(), tab }; LS.set("tabs", E.tabs); return tab;
+}
 function parseTable(st) {   // ESPN puan tablosu → takım başına oynanan / attığı / yediği + lig gol ortalaması
   if (!st) return null; const out = {}; let G = 0, P = 0;
   const groups = st.groups || st.children || (st.standings ? [st] : []);
@@ -1216,7 +1229,7 @@ function teamRat(m, side) {
   let r = null;
   if (s && s.games) { const tid = side === "h" ? s.hid : s.aid; if (s.games[tid]?.length) r = teamRatings(tid, s.games[tid]); }
   if (!r) r = formOnly(side === "h" ? m.form_h : m.form_a);
-  const tab = s?.tab, tid = s && (side === "h" ? s.hid : s.aid), nm = String(side === "h" ? m.home : m.away).toLowerCase();
+  E.tabs = E.tabs || LS.get("tabs", {}); const tab = s?.slug ? E.tabs[s.slug]?.tab : s?.tab, tid = s && (side === "h" ? s.hid : s.aid), nm = String(side === "h" ? m.home : m.away).toLowerCase();
   const t = tab && (tab["id:" + tid] || tab["nm:" + nm]);
   if (t && t.gp >= 4) {                           // sezon gücü: lig ortalamasına göre hücum / savunma (az maçta ortalamaya çekilir)
     const avg = tab._avg, aS = (t.gf + avg * 3) / (t.gp + 3) / avg, dS = (t.ga + avg * 3) / (t.gp + 3) / avg;
@@ -1229,7 +1242,7 @@ function teamRat(m, side) {
 }
 function ensurePre(m) {
   const k = summKey(m), s = k && E.summ[k], odds = Object.keys(m.odds || {}).length ? m.odds : (s?.odds || {});
-  const ver = JSON.stringify([!!s, odds, m.form_h, m.form_a]); const cur = E.pre.get(m.id); if (cur && cur.ver === ver) return cur;
+  const ver = JSON.stringify([!!s, odds, m.form_h, m.form_a, !!(s?.slug && E.tabs?.[s.slug]?.tab)]); const cur = E.pre.get(m.id); if (cur && cur.ver === ver) return cur;
   const rh = teamRat(m, "h"), ra = teamRat(m, "a"), prm = prematch(rh, ra, Object.keys(odds).length ? odds : null);
   const sh = CFG.fhs, ht = grid(prm.lh * sh, prm.la * sh), h2 = grid(prm.lh * (1 - sh), prm.la * (1 - sh));
   const mk = goalMarkets(ht, h2, dixonColes(convolve(ht, h2), prm.lh, prm.la, CFG.rho));
@@ -1254,8 +1267,8 @@ async function summWorker() {   // maç öncesi: son maç skorları + oranlar (y
       const box = j.boxscore || j, l5 = j.lastFiveGames || box.lastFiveGames || [], games = {};
       for (const t of l5) games[t.team?.id] = (t.events || []).map(e => ({ homeTeamId: e.homeTeamId, homeTeamScore: e.homeTeamScore, awayTeamScore: e.awayTeamScore }));
       let odds = {}; for (const o of (j.odds || box.odds || j.pickcenter || box.pickcenter || [])) { odds = { ...parseOdds(o), ...odds }; }
-      let tab = null; try { tab = parseTable(j.standings || box.standings); } catch (e) { }
-      E.summ[k] = { games, odds, hid, aid, tab, v: 2, ts: Date.now() };
+      const slug = j.header?.league?.slug || null; if (slug) await espnTable(slug);
+      E.summ[k] = { games, odds, hid, aid, slug, v: 3, ts: Date.now() };
     }
     const cut = Date.now() - 2 * 86400000; for (const x in E.summ) if (E.summ[x].ts < cut || !x.includes(":")) delete E.summ[x];
     LS.set("summ", E.summ);
