@@ -1242,13 +1242,20 @@ function teamRat(m, side) {
 }
 function ensurePre(m) {
   const k = summKey(m), s = k && E.summ[k], odds = Object.keys(m.odds || {}).length ? m.odds : (s?.odds || {});
-  const ver = JSON.stringify([!!s, odds, m.form_h, m.form_a, !!(s?.slug && E.tabs?.[s.slug]?.tab)]); const cur = E.pre.get(m.id); if (cur && cur.ver === ver) return cur;
-  const rh = teamRat(m, "h"), ra = teamRat(m, "a"), prm = prematch(rh, ra, Object.keys(odds).length ? odds : null);
+  const dp = s && deepGet(s);
+  const ver = JSON.stringify([!!s, odds, m.form_h, m.form_a, !!(s?.slug && E.tabs?.[s.slug]?.tab), dp?.ver || 0, !!s?.lineup]); const cur = E.pre.get(m.id); if (cur && cur.ver === ver) return cur;
+  let rh = teamRat(m, "h"), ra = teamRat(m, "a");
+  if (dp) { rh = mixL10(rh, dp.h); ra = mixL10(ra, dp.a); }
+  const prm = prematch(rh, ra, Object.keys(odds).length ? odds : null);
+  if (dp) applyDeep(prm, dp, s, !!prm.mkt);
   const sh = CFG.fhs, ht = grid(prm.lh * sh, prm.la * sh), h2 = grid(prm.lh * (1 - sh), prm.la * (1 - sh));
   const mk = goalMarkets(ht, h2, dixonColes(convolve(ht, h2), prm.lh, prm.la, CFG.rho));
   Object.assign(mk, countMarkets("CRN", prm.cor_h, prm.cor_a, [0, 0], CFG.crnR), countMarkets("CRD", prm.card_h, prm.card_a, [0, 0], CFG.crdR, [2.5, 3.5, 4.5, 5.5], [1.5, 2.5]));
-  const p = { ver, params: prm, markets: mk, rat_h: rh, rat_a: ra, odds }; E.pre.set(m.id, p);
-  if (k && !s && !E.summQ.some(q => q.k === k) && m.start_ts - Date.now() / 1000 < 18 * 3600) E.summQ.push({ k, m });
+  const p = { ver, params: prm, markets: mk, rat_h: rh, rat_a: ra, odds, deep: prm.deep || null }; E.pre.set(m.id, p);
+  const toKo = m.start_ts - Date.now() / 1000;
+  if (k && s && !s.lineup && toKo < 100 * 60 && toKo > -20 * 60 && Date.now() - s.ts > 5 * 60000 && !E.summQ.some(q => q.k === k)) { delete E.summ[k]; E.summQ.push({ k, m }); }
+  if (k && !s && !E.summQ.some(q => q.k === k) && toKo < 36 * 3600) E.summQ.push({ k, m });
+  if (s && s.hid && s.aid && toKo < 36 * 3600 && toKo > -3 * 3600) deepWant(m, s);
   return p;
 }
 async function summWorker() {   // maç öncesi: son maç skorları + oranlar (yavaş kuyruk, önbellekli)
@@ -1268,7 +1275,8 @@ async function summWorker() {   // maç öncesi: son maç skorları + oranlar (y
       for (const t of l5) games[t.team?.id] = (t.events || []).map(e => ({ homeTeamId: e.homeTeamId, homeTeamScore: e.homeTeamScore, awayTeamScore: e.awayTeamScore }));
       let odds = {}; for (const o of (j.odds || box.odds || j.pickcenter || box.pickcenter || [])) { odds = { ...parseOdds(o), ...odds }; }
       const slug = j.header?.league?.slug || null; if (slug) await espnTable(slug);
-      E.summ[k] = { games, odds, hid, aid, slug, v: 3, ts: Date.now() };
+      const lineup = {}; for (const r of (j.rosters || [])) { const tid = String(r.team?.id || ""), st = (r.roster || []).filter(x => x.starter).map(x => String(x.athlete?.id)); if (tid && st.length >= 10) lineup[tid] = st; }
+      E.summ[k] = { games, odds, hid, aid, slug, lineup: Object.keys(lineup).length ? lineup : null, v: 3, ts: Date.now() };
     }
     const cut = Date.now() - 2 * 86400000; for (const x in E.summ) if (E.summ[x].ts < cut || !x.includes(":")) delete E.summ[x];
     LS.set("summ", E.summ);
@@ -1382,7 +1390,7 @@ async function cycle() {
   }
   if (E.cycle % 5 === 1) Calib.fit();
   if (Date.now() - E.lastTomorrow > 15 * 60000) { E.lastTomorrow = Date.now(); loadTomorrow(); }
-  summWorker();
+  summWorker(); deepWorker();
   const cutoff = Date.now() / 1000 - 4 * 3600; for (const [k, m] of E.matches) if (m.status === "FT" && m.start_ts < cutoff) { E.matches.delete(k); E.hist.delete(k); E.track.delete(k); E.live.delete(k); }
   E.cycleMs = Math.round(performance.now() - t0);
 }
@@ -1396,6 +1404,91 @@ async function loadDay(off) {        // off: 1..7 gün sonrası — bütün kayn
 }
 async function loadTomorrow() { const m = await loadDay(1); E.tomorrow = m; }
 
+
+/* ───────── DERİN MOTOR: son 10 maç (rakip gücüne göre), aradaki maçlar (H2H), oyuncular / ilk 11 ───────── */
+const EB = "https://site.web.api.espn.com/apis/site/v2/sports/soccer";
+E.tg = LS.get("tg", {}); E.tr = LS.get("tr", {}); E.dq = []; E.dBusy = false; E.dWant = new Set();
+const seasonY = () => { const d = new Date(); return d.getMonth() >= 6 ? d.getFullYear() : d.getFullYear() - 1; };
+function parseSched(j, tid) {
+  const out = [];
+  for (const e of j?.events || []) { const c = e.competitions?.[0]; if (!c?.status?.type?.completed) continue;
+    const lg = String(e.league?.slug || c.league?.slug || e.league?.abbreviation || ""); if (/friendly/i.test(lg) || /friendly/i.test(e.name || "")) continue;
+    const me = c.competitors?.find(x => String(x.id ?? x.team?.id) === String(tid)), op = c.competitors?.find(x => x !== me); if (!me || !op) continue;
+    const sc = x => { const v = x.score?.value ?? parseFloat(x.score?.displayValue ?? x.score); return isNaN(v) ? null : +v; }; const gf = sc(me), ga = sc(op); if (gf == null || ga == null) continue;
+    out.push({ ts: Date.parse(e.date) / 1000, home: me.homeAway === "home", gf, ga, opp: String(op.id ?? op.team?.id), on: op.team?.shortDisplayName || op.team?.displayName || "", lg }); }
+  return out;
+}
+async function teamHist(tid) {           // bu sezon + önceki 2 sezon, bütün resmi maçlar (12 saatte bir)
+  const c = E.tg[tid]; if (c && Date.now() - c.ts < 12 * 3600000) return c.g;
+  const y = seasonY(), urls = [`${EB}/all/teams/${tid}/schedule`, `${EB}/all/teams/${tid}/schedule?season=${y - 1}`, `${EB}/all/teams/${tid}/schedule?season=${y - 2}`];
+  const js = await Promise.all(urls.map(u => jget("espn", u, 9000, true)));
+  if (!js[0]) return c ? c.g : null;
+  const seen = new Set(), g = [];
+  for (const j of js) for (const x of parseSched(j, tid)) { const key = Math.round(x.ts / 3600) + x.opp; if (!seen.has(key)) { seen.add(key); g.push(x); } }
+  g.sort((a, b) => b.ts - a.ts); const keep = g.slice(0, 80); E.tg[tid] = { ts: Date.now(), g: keep };
+  const ks = Object.keys(E.tg); if (ks.length > 400) ks.sort((a, b) => E.tg[a].ts - E.tg[b].ts).slice(0, ks.length - 400).forEach(k => delete E.tg[k]);
+  LS.set("tg", E.tg); return keep;
+}
+async function teamRoster(slug, tid) {   // oyuncular: sezon golü, asisti, maç sayısı, mevki
+  const key = slug + ":" + tid, c = E.tr[key]; if (c && Date.now() - c.ts < 12 * 3600000) return c.p;
+  const j = await jget("espn", `${EB}/${slug}/teams/${tid}/roster`, 9000, true); if (!j) return c ? c.p : null;
+  const p = (j.athletes || []).map(x => { const st = {}; for (const cat of x.statistics?.splits?.categories || []) for (const v of cat.stats || []) st[v.name] = +v.value || 0;
+    return { id: String(x.id), n: x.shortName || x.displayName, pos: x.position?.abbreviation || "", g: st.totalGoals || 0, a: st.goalAssists || 0, app: st.appearances || 0, inj: (x.injuries || []).length > 0 }; });
+  E.tr[key] = { ts: Date.now(), p }; const ks = Object.keys(E.tr); if (ks.length > 300) ks.sort((a, b) => E.tr[a].ts - E.tr[b].ts).slice(0, ks.length - 300).forEach(k => delete E.tr[k]);
+  LS.set("tr", E.tr); return p;
+}
+function deepWant(m, s) { const key = s.hid + "-" + s.aid; if (E.dWant.has(key)) return; E.dWant.add(key); E.dq.push({ m, s, ko: m.start_ts }); E.dq.sort((a, b) => a.ko - b.ko); }
+async function deepWorker() {
+  if (E.dBusy || !E.dq.length) return; E.dBusy = true;
+  try { for (let n = 0; n < 2 && E.dq.length; n++) { const { s } = E.dq.shift();
+      await Promise.all([teamHist(s.hid), teamHist(s.aid), s.slug ? teamRoster(s.slug, s.hid) : null, s.slug ? teamRoster(s.slug, s.aid) : null]); } }
+  finally { E.dBusy = false; }
+}
+function oppStr(opp) {                    // rakibin sezon gücü (bütün puan tablolarından)
+  for (const sl in E.tabs || {}) { const t = E.tabs[sl]?.tab, r = t && t["id:" + opp]; if (r && r.gp >= 3) { const avg = t._avg, k = 4;
+    return { att: ((r.gf + avg * k) / (r.gp + k)) / avg, def: ((r.ga + avg * k) / (r.gp + k)) / avg }; } }
+  return { att: 1, def: 1 };
+}
+function last10(g) {                      // rakip gücüne göre düzeltilmiş hücum / savunma, zamanla azalan ağırlık
+  const L = (g || []).slice(0, 10); if (L.length < 3) return null; let A = 0, D = 0, W = 0; const form = [];
+  L.forEach((x, k) => { const o = oppStr(x.opp), base = x.home ? CFG.avgH : CFG.avgA, baseC = x.home ? CFG.avgA : CFG.avgH, w = 0.9 ** k;
+    A += w * x.gf / (base * o.def); D += w * x.ga / (baseC * o.att); W += w; form.push(x.gf > x.ga ? "G" : x.gf === x.ga ? "B" : "M"); });
+  const sh = 2.5; return { att: (A + sh) / (W + sh), def: (D + sh) / (W + sh), n: L.length, form: form.slice(0, 10).join(""),
+    gf: +(L.reduce((a, x) => a + x.gf, 0) / L.length).toFixed(2), ga: +(L.reduce((a, x) => a + x.ga, 0) / L.length).toFixed(2), games: L };
+}
+function deepGet(s) {
+  const gh = E.tg[s.hid]?.g, ga = E.tg[s.aid]?.g; if (!gh && !ga) return null;
+  const h = last10(gh), a = last10(ga), h2h = (gh || []).filter(x => x.opp === String(s.aid)).slice(0, 8);
+  const ph = s.slug && E.tr[s.slug + ":" + s.hid]?.p, pa = s.slug && E.tr[s.slug + ":" + s.aid]?.p;
+  return { h, a, h2h, ph, pa, ver: (E.tg[s.hid]?.ts || 0) + (E.tg[s.aid]?.ts || 0) + (ph ? 1 : 0) + (pa ? 2 : 0) };
+}
+function mixL10(r, l) {                    // sezon/son-5 gücü + son 10 maç (rakibe göre) birleşimi
+  if (!l) return r; const w = r && (r.season || r.n) ? .5 : .85, b = r || { att: 1, def: 1 };
+  return Object.assign({}, b, { att: Math.exp(w * Math.log(l.att) + (1 - w) * Math.log(b.att || 1)), def: Math.exp(w * Math.log(l.def) + (1 - w) * Math.log(b.def || 1)),
+    l10: { form: l.form, gf: l.gf, ga: l.ga, att: +l.att.toFixed(2), def: +l.def.toFixed(2), n: l.n }, form: b.form || l.form.slice(0, 5), fromForm: false, n: Math.max(b.n || 0, l.n) });
+}
+function missing(roster, xi) {             // ilk 11'de olmayan düzenli oyuncular → hücum / savunma kaybı
+  if (!roster || !xi) return null; const maxApp = Math.max(1, ...roster.map(p => p.app)), reg = roster.filter(p => p.app >= maxApp * .45);
+  const val = p => p.g + .5 * p.a, tot = reg.reduce((a, p) => a + val(p), 0) || 1, set = new Set(xi);
+  const out = reg.filter(p => !set.has(p.id)), lost = out.reduce((a, p) => a + val(p), 0) / tot;
+  const dLost = out.filter(p => /^(G|D|CB|LB|RB|GK)/i.test(p.pos)).length;
+  return { names: out.sort((x, y) => val(y) - val(x) || y.app - x.app).slice(0, 6).map(p => `${p.n}${p.g ? " (" + p.g + " gol)" : ""}`), att: clamp(1 - .55 * lost, .72, 1), def: clamp(1 + .045 * dLost, 1, 1.14) };
+}
+function applyDeep(prm, dp, s, hasMkt) {
+  const k = hasMkt ? .4 : 1, info = { h2h: dp.h2h.map(x => ({ ts: x.ts, home: x.home, gf: x.gf, ga: x.ga })), l10h: dp.h && { form: dp.h.form, gf: dp.h.gf, ga: dp.h.ga }, l10a: dp.a && { form: dp.a.form, gf: dp.a.gf, ga: dp.a.ga } };
+  if (dp.h2h.length >= 2) {               // aradaki maçlar: az örnekte ortalamaya çekilir, en çok ±%12
+    const n = dp.h2h.length, gH = dp.h2h.reduce((a, x) => a + x.gf, 0) / n, gA = dp.h2h.reduce((a, x) => a + x.ga, 0) / n, sw = n / (n + 6);
+    const fH = clamp(1 + sw * ((gH + .3) / (prm.lh + .3) - 1), .88, 1.12), fA = clamp(1 + sw * ((gA + .3) / (prm.la + .3) - 1), .88, 1.12);
+    prm.lh *= 1 + (fH - 1) * k; prm.la *= 1 + (fA - 1) * k; info.h2hf = [+fH.toFixed(3), +fA.toFixed(3)];
+  }
+  const L = s.lineup; if (L) { const mh = missing(dp.ph, L[s.hid]), ma = missing(dp.pa, L[s.aid]);
+    if (mh) { prm.lh *= 1 + (mh.att - 1) * k; prm.la *= 1 + (mh.def - 1) * k; } if (ma) { prm.la *= 1 + (ma.att - 1) * k; prm.lh *= 1 + (ma.def - 1) * k; }
+    info.miss = { h: mh?.names || [], a: ma?.names || [], fh: mh && [mh.att, mh.def], fa: ma && [ma.att, ma.def] }; }
+  else info.miss = null;
+  const top = p => (p || []).filter(x => x.g > 0).sort((a, b) => b.g - a.g).slice(0, 3).map(x => `${x.n} ${x.g}`);
+  info.top = { h: top(dp.ph), a: top(dp.pa) };
+  prm.lh = clamp(prm.lh, .15, 4.5); prm.la = clamp(prm.la, .15, 4.5); prm.lambda_src += "+son10" + (dp.h2h.length >= 2 ? "+h2h" : "") + (L ? "+ilk11" : ""); prm.deep = info;
+}
 /* ───────── arayüz API'si (sunucu sürümüyle aynı şekil) ───────── */
 const deep = o => JSON.parse(JSON.stringify(o, (k, v) => typeof v === "number" ? r4(v) : v));
 function engCard(m) {
@@ -1791,6 +1884,22 @@ function paneEvents(m) {
   if (!inc.length) return `<div class="empty">Henüz olay yok.</div>`;
   return `<div class="box">${inc.map(i => `<div class="inc ${i.side === "a" ? "a" : ""}"><span class="m">${Math.floor(i.minute)}'</span><span>${ic[i.type] || "•"}</span><span>${esc(i.player || (i.side === "h" ? m.home : i.side === "a" ? m.away : ""))}</span></div>`).join("")}</div>`;
 }
+function deepBox(d) {
+  const dp = d.pre.params.deep, m = d.match; if (!dp) return `<div class="box"><h4>Derin analiz</h4><div style="font-size:12px;color:var(--dim)">Son 10 maç, aradaki maçlar ve kadro verisi yükleniyor (maça 36 saatten az kala çekilir).</div></div>`;
+  const fm = f => f ? `<span class="form">${[...f].map(x => `<span class="${x}">${x}</span>`).join("")}</span>` : "–";
+  const d8 = ts => new Date(ts * 1000).toLocaleDateString("tr-TR", { day: "2-digit", month: "2-digit", year: "2-digit" });
+  const h2h = (dp.h2h || []).map(x => `<div style="display:flex;justify-content:space-between;font-size:12.5px;padding:4px 0;border-bottom:1px solid var(--line)"><span style="color:var(--dim)">${d8(x.ts)}</span><span>${x.home ? esc(m.home) + " <b>" + x.gf + "-" + x.ga + "</b> " + esc(m.away) : esc(m.away) + " <b>" + x.ga + "-" + x.gf + "</b> " + esc(m.home)}</span></div>`).join("");
+  const mi = dp.miss;
+  return `<div class="box"><h4>Derin analiz</h4><div class="kv">
+      <div><small>Son 10 · ${esc(m.home)}</small><b>${fm(dp.l10h?.form)}</b></div><div><small>Son 10 · ${esc(m.away)}</small><b>${fm(dp.l10a?.form)}</b></div>
+      <div><small>Son 10 attığı / yediği</small><b>${dp.l10h ? dp.l10h.gf + " / " + dp.l10h.ga : "–"}</b></div><div><small>Son 10 attığı / yediği</small><b>${dp.l10a ? dp.l10a.gf + " / " + dp.l10a.ga : "–"}</b></div>
+      <div><small>En golcüler</small><b style="font-size:12px">${(dp.top?.h || []).map(esc).join(", ") || "–"}</b></div><div><small>En golcüler</small><b style="font-size:12px">${(dp.top?.a || []).map(esc).join(", ") || "–"}</b></div>
+      <div><small>İlk 11'de olmayan düzenli oyuncular</small><b style="font-size:12px">${mi ? (mi.h.map(esc).join(", ") || "eksik yok") : "ilk 11 maça ~1 saat kala gelir"}</b></div>
+      <div><small>İlk 11'de olmayan düzenli oyuncular</small><b style="font-size:12px">${mi ? (mi.a.map(esc).join(", ") || "eksik yok") : "–"}</b></div></div>
+    <div style="font-size:11.5px;color:var(--dim);margin:12px 0 4px">Aralarındaki son maçlar ${dp.h2hf ? `· etkisi ${esc(m.home)} ×${dp.h2hf[0]}, ${esc(m.away)} ×${dp.h2hf[1]}` : ""}</div>
+    ${h2h || `<div style="font-size:12px;color:var(--faint)">Son 3 sezonda aralarında maç yok.</div>`}
+    <div style="font-size:11px;color:var(--faint);margin-top:8px;line-height:1.5">Son 10 maç rakibin gücüne göre düzeltilir (güçlü rakibe atılan gol daha değerli). Aradaki maçların etkisi en fazla %12'dir. Düzenli bir golcü ilk 11'de yoksa takımın gol beklentisi düşer. Gerçek oran varsa bu düzeltmelerin %40'ı uygulanır, çünkü piyasa sakat ve cezalıları zaten fiyatlar.</div></div>`;
+}
 function panePre(d) {
   const p = d.pre.params, rh = d.pre.rat_h, ra = d.pre.rat_a, m = d.match;
   const fm = f => f ? `<span class="form">${[...f].map(x => `<span class="${x}">${x}</span>`).join("")}</span>` : "–";
@@ -1808,6 +1917,7 @@ function panePre(d) {
       ${rh?.season || ra?.season ? `<div><small>Sezon (O / A / Y) ${esc(m.home)}</small><b>${rh?.season ? rh.season.gp + " / " + rh.season.gf + " / " + rh.season.ga : "–"}</b></div><div><small>Sezon (O / A / Y) ${esc(m.away)}</small><b>${ra?.season ? ra.season.gp + " / " + ra.season.gf + " / " + ra.season.ga : "–"}</b></div>` : ""}
       <div><small>${lvCS ? "Maç önü en olası kesin skorlar" : "En olası kesin skorlar"}</small><b style="font-size:15px">${top3(pm.CS)}</b></div>
       ${lvCS ? `<div><small>Canlı: en olası final skor (${esc(m.sh + "-" + m.sa)}, ${Math.floor(m.minute)}')</small><b style="font-size:15px;color:#f3efe0">${top3(lvCS)}</b></div>` : ""}</div></div>
+    ${deepBox(d)}
     <div class="box"><h4>Form (son 5) & son 10 maç oranları</h4><div class="kv">
       <div><small>${esc(m.home)}</small><b>${fm(rh?.form)}</b></div><div><small>${esc(m.away)}</small><b>${fm(ra?.form)}</b></div>
       <div><small>Attığı / yediği ort.</small><b>${rh?.gf_avg ?? "–"} / ${rh?.ga_avg ?? "–"}</b></div><div><small>Attığı / yediği ort.</small><b>${ra?.gf_avg ?? "–"} / ${ra?.ga_avg ?? "–"}</b></div>
