@@ -965,6 +965,11 @@ function parseOdds(o) {
 }
 const SMAP = { possessionPct: "possession", totalShots: "shots", shotsOnTarget: "sot", wonCorners: "corners", foulsCommitted: "fouls",
   yellowCards: "yellow", redCards: "red", saves: "saves", offsides: "offsides", shotsOnGoal: "sot", cornerKicks: "corners" };
+function espnCountry(ev, c) {   // ESPN ülke vermiyor: lig adındaki sıfat yoksa stadyum adresindeki ülke
+  const ln = String(ev.league?.name || ev.season?.slug || "").toLowerCase().replace(/^\d{4}(-\d{2,4})?-/, "").replace(/-/g, " ");
+  if (/friendl|world cup|international|nations|qualif|olymp|euro|copa america|africa cup|asian cup|gold cup|champions|europa|conference|libertadores|sudamericana|club world/.test(ln)) return "";
+  return String(c.venue?.address?.country || "").trim();
+}
 function prettyLeague(ev) {
   const s = ev.season?.slug || ""; const nm = s.replace(/^\d{4}(-\d{2,4})?-/, "").replace(/-/g, " ");
   return (ev.league?.name || nm.replace(/\b\w/g, c => c.toUpperCase()) || "Futbol").replace(/^Turkish Super Lig$/i, "Süper Lig");
@@ -992,7 +997,7 @@ function parseEspn(ev) {
   }
   if (!stats.yellow && (ycH || ycA)) stats.yellow = [ycH, ycA]; if (!stats.red) stats.red = [rcH, rcA];
   const m = { id: "e:" + ev.id, eid: ev.id, src: "espn", home: H.team?.displayName || H.team?.name || "?", away: A.team?.displayName || A.team?.name || "?",
-    home_id: H.team?.id, away_id: A.team?.id, league: prettyLeague(ev), country: "", start_ts: Math.floor(Date.parse(ev.date) / 1000),
+    home_id: H.team?.id, away_id: A.team?.id, league: prettyLeague(ev), country: espnCountry(ev, c), start_ts: Math.floor(Date.parse(ev.date) / 1000),
     status, minute: +minute.toFixed(2), sh: parseInt(H.score) || 0, sa: parseInt(A.score) || 0, ht_h: null, ht_a: null,
     stats, momentum: [], incidents: inc, odds: parseOdds(c.odds?.[0]), form_h: H.form || "", form_a: A.form || "",
     src_scores: { espn: [parseInt(H.score) || 0, parseInt(A.score) || 0] } };
@@ -1412,7 +1417,7 @@ const LocalAPI = {
       const pre = ensurePre(m), lv = E.live.get(m.id), ts = lv?.markets?.TS || pre.markets.TS, k = pre.markets["1X2"];
       L.push({ id: m.id, home: m.home, away: m.away, league: m.league, country: m.country, status: m.status, minute: m.minute, sh: m.sh, sa: m.sa,
         ht: m.ht_h != null ? [m.ht_h, m.ht_a] : null, start_ts: m.start_ts, red: m.stats?.red || null, ts: ts ? Object.keys(ts)[0] : null,
-        pk: k ? (k["1"] >= k.X && k["1"] >= k["2"] ? ["1", k["1"]] : k["2"] >= k.X ? ["2", k["2"]] : ["X", k.X]) : null, p10: lv ? lv.next["10"].p : null }); }
+        nodata: !lv && pre.params.lambda_src === "lig-ort", pk: k ? (k["1"] >= k.X && k["1"] >= k["2"] ? ["1", k["1"]] : k["2"] >= k.X ? ["2", k["2"]] : ["X", k.X]) : null, p10: lv ? lv.next["10"].p : null }); }
     return deep(L); },
   async entriesFor(day, live) {
     const now = Date.now() / 1000, out = [];
@@ -1945,25 +1950,44 @@ const CTRY = {  // ülke / sıfat → [bayrak kodu, Türkçe ad]
   japan: ["JP", "Japonya"], japanese: ["JP", "Japonya"], korea: ["KR", "G. Kore"], "south korea": ["KR", "G. Kore"], "korea republic": ["KR", "G. Kore"], china: ["CN", "Çin"], chinese: ["CN", "Çin"], australia: ["AU", "Avustralya"], australian: ["AU", "Avustralya"],
   "saudi arabia": ["SA", "S. Arabistan"], saudi: ["SA", "S. Arabistan"], qatar: ["QA", "Katar"], uae: ["AE", "BAE"], "united arab emirates": ["AE", "BAE"], egypt: ["EG", "Mısır"], egyptian: ["EG", "Mısır"], morocco: ["MA", "Fas"], tunisia: ["TN", "Tunus"], algeria: ["DZ", "Cezayir"],
   "south africa": ["ZA", "G. Afrika"], nigeria: ["NG", "Nijerya"], india: ["IN", "Hindistan"], indian: ["IN", "Hindistan"], indonesia: ["ID", "Endonezya"], thailand: ["TH", "Tayland"], iran: ["IR", "İran"], canada: ["CA", "Kanada"], canadian: ["CA", "Kanada"],
+  kenyan: ["KE", "Kenya"], kenya: ["KE", "Kenya"], armenian: ["AM", "Ermenistan"], armenia: ["AM", "Ermenistan"], ugandan: ["UG", "Uganda"], uganda: ["UG", "Uganda"], ghanaian: ["GH", "Gana"], ghana: ["GH", "Gana"],
+  zambian: ["ZM", "Zambiya"], tanzanian: ["TZ", "Tanzanya"], rwandan: ["RW", "Ruanda"], ethiopian: ["ET", "Etiyopya"], jamaican: ["JM", "Jamaika"], jamaica: ["JM", "Jamaika"], trinidad: ["TT", "Trinidad"], "trinidad and tobago": ["TT", "Trinidad"],
+  honduran: ["HN", "Honduras"], honduras: ["HN", "Honduras"], "costa rican": ["CR", "Kosta Rika"], "costa rica": ["CR", "Kosta Rika"], guatemalan: ["GT", "Guatemala"], guatemala: ["GT", "Guatemala"], salvadoran: ["SV", "El Salvador"], panamanian: ["PA", "Panama"],
+  lebanese: ["LB", "Lübnan"], jordanian: ["JO", "Ürdün"], kuwaiti: ["KW", "Kuveyt"], bahraini: ["BH", "Bahreyn"], omani: ["OM", "Umman"], iraqi: ["IQ", "Irak"], syrian: ["SY", "Suriye"], vietnamese: ["VN", "Vietnam"], vietnam: ["VN", "Vietnam"],
+  malaysian: ["MY", "Malezya"], malaysia: ["MY", "Malezya"], singapore: ["SG", "Singapur"], "hong kong": ["HK", "Hong Kong"], bangladeshi: ["BD", "Bangladeş"], cypriot: ["CY", "Kıbrıs"], maltese: ["MT", "Malta"], malta: ["MT", "Malta"], luxembourg: ["LU", "Lüksemburg"],
+  estonian: ["EE", "Estonya"], estonia: ["EE", "Estonya"], latvian: ["LV", "Letonya"], latvia: ["LV", "Letonya"], lithuanian: ["LT", "Litvanya"], lithuania: ["LT", "Litvanya"], belarusian: ["BY", "Belarus"], belarus: ["BY", "Belarus"], moldovan: ["MD", "Moldova"], moldova: ["MD", "Moldova"],
+  albanian: ["AL", "Arnavutluk"], albania: ["AL", "Arnavutluk"], macedonian: ["MK", "K. Makedonya"], "north macedonia": ["MK", "K. Makedonya"], bosnian: ["BA", "Bosna"], "bosnia and herzegovina": ["BA", "Bosna"], montenegrin: ["ME", "Karadağ"], montenegro: ["ME", "Karadağ"],
+  kazakh: ["KZ", "Kazakistan"], kazakhstan: ["KZ", "Kazakistan"], uzbek: ["UZ", "Özbekistan"], uzbekistan: ["UZ", "Özbekistan"], azerbaijani: ["AZ", "Azerbaycan"], georgian: ["GE", "Gürcistan"], ukrainian: ["UA", "Ukrayna"], serbian: ["RS", "Sırbistan"], croatian: ["HR", "Hırvatistan"],
+  slovenian: ["SI", "Slovenya"], slovak: ["SK", "Slovakya"], hungarian: ["HU", "Macaristan"], bulgarian: ["BG", "Bulgaristan"], finnish: ["FI", "Finlandiya"], icelandic: ["IS", "İzlanda"], israeli: ["IL", "İsrail"], "south african": ["ZA", "G. Afrika"], nigerian: ["NG", "Nijerya"],
+  moroccan: ["MA", "Fas"], tunisian: ["TN", "Tunus"], algerian: ["DZ", "Cezayir"], iranian: ["IR", "İran"], qatari: ["QA", "Katar"], emirati: ["AE", "BAE"], thai: ["TH", "Tayland"], indonesian: ["ID", "Endonezya"], korean: ["KR", "G. Kore"], chilean: ["CL", "Şili"],
+  colombian: ["CO", "Kolombiya"], peruvian: ["PE", "Peru"], uruguayan: ["UY", "Uruguay"], paraguayan: ["PY", "Paraguay"], ecuadorian: ["EC", "Ekvador"], bolivian: ["BO", "Bolivya"], venezuelan: ["VE", "Venezuela"], bermuda: ["BM", "Bermuda"], bermudian: ["BM", "Bermuda"],
+  seychelles: ["SC2", "Seyşeller"], lesotho: ["LS", "Lesoto"], botswana: ["BW", "Botsvana"], zimbabwe: ["ZW", "Zimbabve"], zimbabwean: ["ZW", "Zimbabve"], malawi: ["MW", "Malavi"], mozambique: ["MZ", "Mozambik"], namibia: ["NA", "Namibya"], cameroon: ["CM", "Kamerun"],
+  senegal: ["SN", "Senegal"], "ivory coast": ["CI", "Fildişi Sahili"], mali: ["ML", "Mali"], sudan: ["SD", "Sudan"], libya: ["LY", "Libya"], angola: ["AO", "Angola"], "new zealand": ["NZ", "Y. Zelanda"], philippines: ["PH", "Filipinler"], myanmar: ["MM", "Myanmar"], nepal: ["NP", "Nepal"],
   europe: ["EU", "Avrupa"], uefa: ["EU", "Avrupa"], world: ["WW", "Dünya"], international: ["WW", "Dünya"], fifa: ["WW", "Dünya"], africa: ["AF", "Afrika"], caf: ["AF", "Afrika"], asia: ["AS", "Asya"], afc: ["AS", "Asya"], "south america": ["SAM", "G. Amerika"], conmebol: ["SAM", "G. Amerika"], concacaf: ["NAM", "K. Amerika"] };
-const LGHINT = [[/premier league|championship|league one|league two|fa cup|efl/i, "england"], [/laliga|la liga|copa del rey|segunda/i, "spain"], [/bundesliga|dfb|3\. liga|regionalliga/i, "germany"], [/serie a|serie b|coppa italia/i, "italy"],
+const LGHINT = [[/^english |^efl |^fa cup/i, "england"], [/laliga|la liga|copa del rey|segunda/i, "spain"], [/bundesliga|dfb|3\. liga|regionalliga/i, "germany"], [/serie a|serie b|coppa italia/i, "italy"],
   [/ligue 1|ligue 2|coupe de france/i, "france"], [/eredivisie|eerste divisie|keuken kampioen|knvb/i, "netherlands"], [/süper lig|super lig|1\. lig|tff/i, "turkey"], [/primeira|liga portugal/i, "portugal"], [/jupiler|pro league/i, "belgium"],
   [/champions league|europa league|conference league|uefa|nations league/i, "europe"], [/libertadores|sudamericana/i, "south america"], [/mls|usl/i, "usa"], [/liga mx/i, "mexico"], [/caf /i, "africa"], [/friendly|world cup|international/i, "world"], [/saudi|roshn/i, "saudi arabia"], [/a-league/i, "australia"], [/j1|j\.league/i, "japan"], [/k league/i, "korea"], [/scottish|premiership/i, "scotland"]];
-const SPECIAL_FLAG = { EN: "🏴󠁧󠁢󠁥󠁮󠁧󠁿", SC: "🏴󠁧󠁢󠁳󠁣󠁴󠁿", WA: "🏴󠁧󠁢󠁷󠁬󠁳󠁿", NI: "🇬🇧", EU: "🇪🇺", WW: "🌍", AF: "🌍", AS: "🌏", SAM: "🌎", NAM: "🌎" };
+const SPECIAL_FLAG = { SC2: "🇸🇨", EN: "🏴󠁧󠁢󠁥󠁮󠁧󠁿", SC: "🏴󠁧󠁢󠁳󠁣󠁴󠁿", WA: "🏴󠁧󠁢󠁷󠁬󠁳󠁿", NI: "🇬🇧", EU: "🇪🇺", WW: "🌍", AF: "🌍", AS: "🌏", SAM: "🌎", NAM: "🌎" };
 function ctryOf(c) {
   const raw = String(c.country || "").trim(), lo = raw.toLowerCase(), lg = String(c.league || "");
   let hit = CTRY[lo]; if (!hit) { const w = lg.toLowerCase().split(/\s+/); hit = CTRY[w[0]] || CTRY[(w[0] || "") + " " + (w[1] || "")]; }
-  if (!hit) for (const [re, k] of LGHINT) if (re.test(lg)) { hit = CTRY[k]; break; }
-  if (!hit) return { flag: "⚽", tr: raw || "Diğer" };
+  if (!hit && !raw) for (const [re, k] of LGHINT) if (re.test(lg)) { hit = CTRY[k]; break; }
+  if (!hit) { const w0 = lg.split(/\s+/)[0] || "";   // bilinmeyen ülke sıfatı: "Kenyan Premier League" → Kenyan
+    if (!raw && lg.split(/\s+/).length > 2 && /^[A-Z][a-z]/.test(w0) && !/^(premier|first|second|super|primera|segunda|liga|league|division|national|women|womens|club|youth|reserve|regional|state|copa|cup)$/i.test(w0)) return { flag: "⚽", tr: w0, strip: true };
+    return { flag: "⚽", tr: raw || "Diğer" }; }
   const code = hit[0], flag = SPECIAL_FLAG[code] || String.fromCodePoint(...[...code].map(ch => 0x1F1E6 + ch.charCodeAt(0) - 65));
   return { flag, tr: hit[1] };
 }
-function cleanLeague(c) { const C = ctryOf(c); let l = String(c.league || "Futbol"); const w = l.split(/\s+/); if (w.length > 1 && CTRY[w[0].toLowerCase()]) l = w.slice(1).join(" "); return { ...C, league: l }; }
-const FAV_DEF = ["süper lig", "premier league", "laliga", "la liga", "bundesliga", "serie a", "ligue 1", "champions league", "europa league", "conference league"];
-const MS = { day: 0, f: "all", q: "", board: [], open: LS.get("lgopen", {}), favM: LS.get("favm", {}), favL: LS.get("favl", null), prev: {}, flash: {}, busy: false, last: 0 };
+function cleanLeague(c) { const C = ctryOf(c); let l = String(c.league || "Futbol"); const w = l.split(/\s+/);
+  if (w.length > 1 && (C.strip || CTRY[w[0].toLowerCase()])) l = w.slice(1).join(" ");
+  else if (w.length > 2 && CTRY[(w[0] + " " + w[1]).toLowerCase()]) l = w.slice(2).join(" ");
+  return { ...C, league: l }; }
+const FAV_DEF = ["türkiye|süper lig", "türkiye|super lig", "i̇ngiltere|premier league", "ingiltere|premier league", "i̇spanya|laliga", "ispanya|laliga", "i̇spanya|la liga", "almanya|bundesliga", "i̇talya|serie a", "italya|serie a", "fransa|ligue 1",
+  "avrupa|champions league", "avrupa|uefa champions league", "avrupa|europa league", "avrupa|uefa europa league", "avrupa|conference league", "avrupa|uefa conference league"];
+const MS = { day: 0, f: "all", q: "", board: [], open: LS.get("lgopen", {}), favM: LS.get("favm", {}), favL: LS.get("favl2", null), prev: {}, flash: {}, busy: false, last: 0 };
 if (!MS.favL) { MS.favL = {}; FAV_DEF.forEach(x => MS.favL[x] = 1); }
 const lgKey = c => (cleanLeague(c).tr + "|" + cleanLeague(c).league).toLowerCase();
-const isFavL = c => { const L = cleanLeague(c); return !!(MS.favL[lgKey(c)] || MS.favL[L.league.toLowerCase()]); };
+const isFavL = c => !!MS.favL[lgKey(c)];
 function mDays() {
   const d = []; for (let i = 0; i < 7; i++) { const t = new Date(Date.now() + i * 86400000);
     d.push(`<button class="${MS.day === i ? "on" : ""}" onclick="mSetDay(${i})">${i === 0 ? "BUGÜN" : GUN[t.getDay()].toUpperCase()}<small>${String(t.getDate()).padStart(2, "0")}.${String(t.getMonth() + 1).padStart(2, "0")}.</small></button>`); }
@@ -1986,7 +2010,7 @@ function mTime(c) {
 function mRow(c) {
   const live = isLive(c), ns = c.status === "NS" || c.status === "PST", fin = c.status === "FT";
   const wH = fin && c.sh > c.sa, wA = fin && c.sa > c.sh, rc = n => n ? `<span class="rc"></span>`.repeat(n) : "";
-  const pr = c.ts ? `<div class="pr">${live ? "Canlı tahmin" : fin ? "Tahmin" : "Tahmin"} <b>${esc(c.ts)}</b>${c.pk ? ` · MS${c.pk[0]} %${Math.round(c.pk[1] * 100)}` : ""}${live && c.p10 != null ? ` · ${c.p10 >= .33 ? "🔥" : ""}10 dk gol %${Math.round(c.p10 * 100)}` : ""}</div>` : "";
+  const pr = c.nodata ? `<div class="pr">Tahmin: takım verisi bekleniyor</div>` : c.ts ? `<div class="pr">${live ? "Canlı tahmin" : fin ? "Tahmin" : "Tahmin"} <b>${esc(c.ts)}</b>${c.pk ? ` · MS${c.pk[0]} %${Math.round(c.pk[1] * 100)}` : ""}${live && c.p10 != null ? ` · ${c.p10 >= .33 ? "🔥" : ""}10 dk gol %${Math.round(c.p10 * 100)}` : ""}</div>` : "";
   return `<div class="mrow ${MS.flash[c.id] > Date.now() ? "flash" : ""}" onclick="openMatch('${c.id}')">${mTime(c)}
     <div class="tn"><div class="${wH ? "w" : ""}">${esc(c.home)}${rc(c.red && c.red[0])}</div><div class="${wA ? "w" : ""}">${esc(c.away)}${rc(c.red && c.red[1])}</div>${pr}</div>
     <div class="sc ${live ? "lv" : ""}">${ns ? "" : `${c.sh}<br>${c.sa}`}${c.ht && !ns ? `<span class="h">(${c.ht[0]}-${c.ht[1]})</span>` : ""}</div>
@@ -1995,7 +2019,7 @@ function mRow(c) {
 function groupLeagues(L) {
   const G = new Map(); for (const c of L) { const k = lgKey(c); if (!G.has(k)) G.set(k, { k, info: cleanLeague(c), fav: isFavL(c), list: [] }); G.get(k).list.push(c); }
   const arr = [...G.values()]; arr.forEach(g => { g.list.sort((a, b) => a.start_ts - b.start_ts || a.home.localeCompare(b.home)); g.live = g.list.filter(isLive).length; });
-  const favOrder = k => { const i = FAV_DEF.findIndex(x => k.includes(x)); return i < 0 ? 99 : i; };
+  const favOrder = k => { const i = FAV_DEF.indexOf(k); return i < 0 ? 99 : i; };
   arr.sort((a, b) => (b.fav - a.fav) || (a.fav ? favOrder(a.k) - favOrder(b.k) : 0) || a.info.tr.localeCompare(b.info.tr, "tr") || a.info.league.localeCompare(b.info.league, "tr"));
   return arr;
 }
@@ -2029,8 +2053,7 @@ function renderFav() {
 }
 function toggleLg(k, v) { MS.open[k] = !!v; LS.set("lgopen", MS.open); renderBoard(); }
 function favMatch(id) { if (MS.favM[id]) delete MS.favM[id]; else MS.favM[id] = Date.now(); LS.set("favm", MS.favM); renderBoard(); }
-function favLeague(k) { const c = MS.board.find(x => lgKey(x) === k), L = c ? cleanLeague(c).league.toLowerCase() : "";
-  if (MS.favL[k] || MS.favL[L]) { delete MS.favL[k]; delete MS.favL[L]; } else MS.favL[k] = 1; LS.set("favl", MS.favL); renderBoard(); }
+function favLeague(k) { if (MS.favL[k]) delete MS.favL[k]; else MS.favL[k] = 1; LS.set("favl2", MS.favL); renderBoard(); }
 $$("[data-mf]").forEach(b => b.onclick = () => { MS.f = b.dataset.mf; $$("[data-mf]").forEach(x => x.classList.toggle("on", x === b)); renderBoard(); });
 $("#mq").oninput = e => { MS.q = e.target.value.toLowerCase().trim(); renderBoard(); };
 setTimeout(mDays, 0);
