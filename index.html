@@ -458,16 +458,12 @@ function convolve(ht, h2) {
   }
   return norm(ft);
 }
-function tahminiSkor(ft, p1, px, p2, tot) {   // en olası sonuç + beklenen toplam gol → o sonuca ve gol sayısına uyan en olası skor
+function tahminiSkor(ft, p1, px, p2, tot) {   // tahmin edilen sonuç (1/X/2) içinde en olası kesin skor
   const n = ft.length; let o = p1 >= px && p1 >= p2 ? 1 : p2 >= px ? 2 : 0;
   if (o && (Math.abs(p1 - p2) < .04 || (Math.abs(p1 - p2) < .08 && Math.max(p1, p2) - px < .1))) o = 0;   // iki taraf denk → beraberlik
-  let mean = 0; for (let k = 0; k < tot.length; k++) mean += k * tot[k];
-  const T0 = Math.round(mean), fit = (i, j) => o === 1 ? i > j : o === 2 ? j > i : i === j;
-  let best = null;
-  for (const T of [T0, T0 - 1, T0 + 1]) { if (T < 0) continue; let b = null;
-    for (let i = 0; i <= T && i < n; i++) { const j = T - i; if (j >= n || !fit(i, j)) continue; if (!b || ft[i][j] > b[0]) b = [ft[i][j], i + "-" + j]; }
-    if (b) { best = b; break; } }
-  if (!best) { for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (!best || ft[i][j] > best[0]) best = [ft[i][j], i + "-" + j]; }
+  const fit = (i, j) => o === 1 ? i > j : o === 2 ? j > i : i === j; let best = null;
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (fit(i, j) && (!best || ft[i][j] > best[0])) best = [ft[i][j], i + "-" + j];
+  if (!best) for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (!best || ft[i][j] > best[0]) best = [ft[i][j], i + "-" + j];
   return { [best[1]]: best[0] };
 }
 function x12(m) { let a = 0, d = 0, b = 0; for (let i = 0; i < m.length; i++) for (let j = 0; j < m.length; j++) { if (i > j) a += m[i][j]; else if (i === j) d += m[i][j]; else b += m[i][j]; } return [a, d, b]; }
