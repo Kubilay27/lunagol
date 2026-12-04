@@ -1660,15 +1660,17 @@ function paneEvents(m) {
 function panePre(d) {
   const p = d.pre.params, rh = d.pre.rat_h, ra = d.pre.rat_a, m = d.match;
   const fm = f => f ? `<span class="form">${[...f].map(x => `<span class="${x}">${x}</span>`).join("")}</span>` : "–";
-  const pm = d.pre.markets;
-  return `<div class="box"><h4>Model girdileri</h4><div class="kv">
+  const pm = d.pre.markets, lvCS = ["1H", "2H", "HT", "ET"].includes(m.status) ? d.live?.markets?.CS : null;
+  const top3 = cs => Object.entries(cs || {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => k + " %" + Math.round(v * 100)).join(" · ") || "–";
+  return `<div class="box"><h4>${lvCS ? "Maç önü model (maç başlamadan önceki hesap)" : "Model girdileri"}</h4><div class="kv">
       <div><small>Beklenen gol (λ) ${esc(m.home)}</small><b>${pre2(p.lh)}</b></div><div><small>Beklenen gol (λ) ${esc(m.away)}</small><b>${pre2(p.la)}</b></div>
       <div><small>Sadece form modeli</small><b>${pre2(p.lh_model)} / ${pre2(p.la_model)}</b></div>
       <div><small>Piyasadan çözülen λ</small><b>${p.mkt ? pre2(p.mkt[0]) + " / " + pre2(p.mkt[1]) : "oran yok"}</b></div>
       <div><small>Kaynak</small><b style="font-size:12px">${esc(p.lambda_src)}</b></div>
       <div><small>Korner beklentisi (${esc(p.cor_src)})</small><b>${pre2(p.cor_h)} / ${pre2(p.cor_a)}</b></div>
       <div><small>Kart beklentisi</small><b>${pre2(p.card_h + p.card_a)}</b></div>
-      <div><small>En olası skor</small><b>${Object.entries(pm.CS).sort((a, b) => b[1] - a[1])[0].join(" · %").replace(/(\d\.\d+)$/, v => (v * 100).toFixed(0))}</b></div></div></div>
+      <div><small>${lvCS ? "Maç önü en olası skorlar" : "En olası skorlar"}</small><b style="font-size:15px">${top3(pm.CS)}</b></div>
+      ${lvCS ? `<div><small>Canlı: en olası final skor (${esc(m.sh + "-" + m.sa)}, ${Math.floor(m.minute)}')</small><b style="font-size:15px;color:#f3efe0">${top3(lvCS)}</b></div>` : ""}</div></div>
     <div class="box"><h4>Form (son 5) & son 10 maç oranları</h4><div class="kv">
       <div><small>${esc(m.home)}</small><b>${fm(rh?.form)}</b></div><div><small>${esc(m.away)}</small><b>${fm(ra?.form)}</b></div>
       <div><small>Attığı / yediği ort.</small><b>${rh?.gf_avg ?? "–"} / ${rh?.ga_avg ?? "–"}</b></div><div><small>Attığı / yediği ort.</small><b>${ra?.gf_avg ?? "–"} / ${ra?.ga_avg ?? "–"}</b></div>
