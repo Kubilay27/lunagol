@@ -338,7 +338,7 @@ select.num{background:var(--panel);border:1px solid var(--line2);color:var(--moo
           · kendi kendini kalibre etme · kupon (beam search, ¼ Kelly) · isabet ölçümü
    ═══════════════════════════════════════════════════════════════════ */
 const CFG = {
-  cycle: 10000, fhs: 0.445, rho: -0.08, avgH: 1.50, avgA: 1.18, crnR: 14, crdR: 9,
+  cycle: 2000, fhs: 0.445, rho: -0.08, avgH: 1.50, avgA: 1.18, crnR: 14, crdR: 9,
   marketBlend: 0.70, shrink: 6,
   win: 10, pM: 0.42, pH: 0.55, liftFloor: 0.34, lift: 1.6, minPress: 1.35, cooldown: 12, minRange: [6, 86],
   kelly: 0.25, maxPerLeague: 2, calibMin: 400,
@@ -400,6 +400,18 @@ function convolve(ht, h2) {
   }
   return norm(ft);
 }
+function tahminiSkor(ft, p1, px, p2, tot) {   // en olası sonuç + beklenen toplam gol → o sonuca ve gol sayısına uyan en olası skor
+  const n = ft.length; let o = p1 >= px && p1 >= p2 ? 1 : p2 >= px ? 2 : 0;
+  if (o && (Math.abs(p1 - p2) < .04 || (Math.abs(p1 - p2) < .08 && Math.max(p1, p2) - px < .1))) o = 0;   // iki taraf denk → beraberlik
+  let mean = 0; for (let k = 0; k < tot.length; k++) mean += k * tot[k];
+  const T0 = Math.round(mean), fit = (i, j) => o === 1 ? i > j : o === 2 ? j > i : i === j;
+  let best = null;
+  for (const T of [T0, T0 - 1, T0 + 1]) { if (T < 0) continue; let b = null;
+    for (let i = 0; i <= T && i < n; i++) { const j = T - i; if (j >= n || !fit(i, j)) continue; if (!b || ft[i][j] > b[0]) b = [ft[i][j], i + "-" + j]; }
+    if (b) { best = b; break; } }
+  if (!best) { for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (!best || ft[i][j] > best[0]) best = [ft[i][j], i + "-" + j]; }
+  return { [best[1]]: best[0] };
+}
 function x12(m) { let a = 0, d = 0, b = 0; for (let i = 0; i < m.length; i++) for (let j = 0; j < m.length; j++) { if (i > j) a += m[i][j]; else if (i === j) d += m[i][j]; else b += m[i][j]; } return [a, d, b]; }
 function totDist(m) { const n = m.length, d = new Array(2 * n).fill(0); for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) d[i + j] += m[i][j]; return d; }
 function ou(dist, line) { let o = 0; for (let k = Math.floor(line) + 1; k < dist.length; k++) o += dist[k]; return { O: o, U: 1 - o }; }
@@ -441,6 +453,7 @@ function goalMarkets(ht, h2, ftOverride) {
   let odd = 0; for (let k = 1; k < tot.length; k += 2) odd += tot[k]; M.ODDEVEN = { TEK: odd, "ÇİFT": 1 - odd };
   const cs = []; for (let i = 0; i < n - 1; i++) for (let j = 0; j < n - 1; j++) cs.push([ft[i][j], i + "-" + j]);
   cs.sort((a, b) => b[0] - a[0]); M.CS = {}; for (const [p, s] of cs.slice(0, 12)) M.CS[s] = p;
+  M.TS = tahminiSkor(ft, p1, px, p2, tot);
   return M;
 }
 function nbVec(mu, r, n = 40) {
@@ -509,7 +522,7 @@ function formOnly(f) { // ESPN "WLDWW" → kaba güç (gol verisi yoksa)
 }
 function prematch(rh, ra, odds) {
   const src = []; let lhm = CFG.avgH, lam = CFG.avgA;
-  if (rh && ra) { lhm = CFG.avgH * rh.att * ra.def; lam = CFG.avgA * ra.att * rh.def; src.push(rh.fromForm || ra.fromForm ? "form(G/B/M)" : "form"); }
+  if (rh && ra) { lhm = CFG.avgH * rh.att * ra.def; lam = CFG.avgA * ra.att * rh.def; src.push(rh.season && ra.season ? "sezon+form" : rh.fromForm || ra.fromForm ? "form(G/B/M)" : "form"); }
   else src.push("lig-ort");
   let lh = lhm, la = lam; const mk = odds ? marketLambdas(odds) : null;
   if (mk) {
@@ -714,14 +727,14 @@ const Alarms = {
 const CM = { goal: ["OU1.5", "OU2.5", "OU3.5", "BTTS", "HOU0.5", "AOU0.5", "HOU1.5", "AOU1.5"],
   halves: ["HTOU0.5", "HTOU1.5", "HTBTTS", "H2OU0.5", "H2OU1.5", "H2BTTS", "BOTHHALVES", "HT1X2"],
   result: ["1X2", "DC", "DNB"], corner: ["CRN8.5", "CRN9.5", "CRN10.5", "CRN11.5", "HCRN4.5", "ACRN4.5"],
-  btts: ["BTTS", "HTBTTS", "H2BTTS", "BOTHHALVES"], score: ["CS"], htft: ["HTFT"], card: ["CRD3.5", "CRD4.5", "CRD5.5"] };
+  btts: ["BTTS", "HTBTTS", "H2BTTS", "BOTHHALVES"], score: ["TS"], htft: ["HTFT"], card: ["CRD3.5", "CRD4.5", "CRD5.5"] };
 const PROFILES = {
   banko: { ad: "🌕 Banko", min_p: .72, picks: [2, 4], odds: [1.6, 3.2], min_edge: -.03, groups: ["goal", "halves", "result"], obj: "prob" },
   dengeli: { ad: "🌗 Dengeli", min_p: .50, picks: [3, 5], odds: [2.8, 7.5], min_edge: 0, groups: ["goal", "halves", "result", "corner"], obj: "growth" },
   deger: { ad: "🌒 Değer Avcısı", min_p: .33, picks: [2, 3], odds: [4, 15], min_edge: .06, groups: ["goal", "halves", "result", "corner"], obj: "ev", need_odds: true },
   gol: { ad: "⚽ Gol Kuponu", min_p: .62, picks: [3, 5], odds: [1.8, 6], min_edge: -.02, groups: ["goal", "halves"], obj: "growth" },
   korner: { ad: "🚩 Korner Kuponu", min_p: .60, picks: [2, 3], odds: [2, 5], min_edge: -.02, groups: ["corner"], obj: "growth" },
-  skor: { ad: "🎯 Skor Tahmini", min_p: .09, picks: [2, 4], odds: [20, 4000], min_edge: -1, groups: ["score"], obj: "prob", top1: true },
+  skor: { ad: "🎯 Skor Tahmini", min_p: .03, picks: [2, 4], odds: [20, 40000], min_edge: -1, groups: ["score"], obj: "prob", top1: true },
   iyms: { ad: "🔀 İY/MS Kuponu", min_p: .22, picks: [2, 3], odds: [4, 60], min_edge: -1, groups: ["htft"], obj: "prob", top1: true },
   canli: { ad: "🔴 Canlı Kupon", min_p: .66, picks: [2, 4], odds: [1.5, 4.5], min_edge: -.05, groups: ["goal", "halves", "corner"], obj: "prob", live: true },
 };
@@ -1064,10 +1077,10 @@ const MSOURCES = [
     day: async off => { const t = await jget("flashscore", fsDay(off), 12000, true, { headers: FS_HDR, text: true }); return t ? parseFs(t) : null; } },
   { name: "espn", on: () => true, live: async () => { const j = await eget(`/scoreboard`); return j ? (j.events || []).map(parseEspn).filter(Boolean) : null; },
     day: async off => { const j = await eget(`/scoreboard?dates=${ymd(new Date(Date.now() + off * 86400000))}`); return j ? (j.events || []).map(parseEspn).filter(Boolean) : null; } },
-  { name: "livescore", on: () => true, every: () => NATIVE ? 1 : 3,
+  { name: "livescore", on: () => true, every: () => NATIVE ? 1 : 15,
     live: async () => { const u = `${LS_BASE}/date/soccer/${ymd(new Date())}/0?MD=1`; const j = await jget("livescore", NATIVE ? u : viaGate(u), 12000, true); return j ? lsParse(j) : null; },
     day: async off => { const u = `${LS_BASE}/date/soccer/${ymd(new Date(Date.now() + off * 86400000))}/0?MD=1`; const j = await jget("livescore", NATIVE ? u : viaGate(u), 12000, true); return j ? lsParse(j) : null; } },
-  { name: "sofascore", on: () => true, every: () => hl("sofascore").streak >= 3 ? 12 : 1,
+  { name: "sofascore", on: () => true, every: () => hl("sofascore").streak >= 3 ? 60 : 1,
     live: async () => { const d = await sget("/sport/football/events/live"); return d ? (d.events || []).map(parseSofa).filter(Boolean) : null; },
     day: async off => { const j = await sget(`/sport/football/scheduled-events/${isoDay(new Date(Date.now() + off * 86400000))}`); return j ? (j.events || []).map(parseSofa).filter(Boolean) : null; } },
 ];
@@ -1116,17 +1129,40 @@ function tsim(a, b) { a = normT(a); b = normT(b); if (!a || !b) return 0; if (a 
   const A = new Set(a.split(" ")), B = new Set(b.split(" ")); let i = 0; A.forEach(x => B.has(x) && i++); return i / new Set([...A, ...B]).size; }
 
 /* ───────── ana motor ───────── */
-const E = { matches: new Map(), tomorrow: new Map(), pre: new Map(), live: new Map(), hist: new Map(), track: new Map(), events: [], summ: LS.get("summ", {}),
-  cycle: 0, cycleMs: 0, sofaMap: {}, logged: LS.get("logged", {}), predres: LS.get("predres", []), lastTomorrow: 0, summQ: [], summBusy: false };
+const E = { matches: new Map(), tomorrow: new Map(), pre: new Map(), live: new Map(), hist: new Map(), track: new Map(), events: [], summ: Object.fromEntries(Object.entries(LS.get("summ", {})).filter(([k, v]) => !k.startsWith("espn:") || v.v === 2)),
+  cycle: 0, cycleMs: 0, sofaMap: {}, logged: LS.get("logged", {}), predres: LS.get("predres", []), lastTomorrow: 0, summQ: [], summBusy: false, srcBuf: {}, srcBusy: {}, sdBusy: false };
 const r4 = x => typeof x === "number" ? Math.round(x * 1e4) / 1e4 : x;
 
 function emit(type, data) { const ev = { type, ts: Date.now() / 1000, data }; E.events.unshift(ev); if (E.events.length > 300) E.events.length = 300; if (window.onEvent) onEvent(ev); }
 
 function summKey(m) { const e = m.eids || {}; return e.espn != null ? "espn:" + e.espn : e.sofascore != null ? "sofascore:" + e.sofascore : null; }
+function parseTable(st) {   // ESPN puan tablosu → takım başına oynanan / attığı / yediği + lig gol ortalaması
+  if (!st) return null; const out = {}; let G = 0, P = 0;
+  const groups = st.groups || st.children || (st.standings ? [st] : []);
+  for (const g of groups) for (const e of (g.standings?.entries || g.entries || [])) {
+    const v = {}; for (const x of e.stats || []) { const key = x.name || x.abbreviation; v[key] = +(x.value ?? x.displayValue); if (x.abbreviation) v[x.abbreviation] = +(x.value ?? x.displayValue); }
+    const gp = v.gamesPlayed ?? v.GP, gf = v.pointsFor ?? v.goalsFor ?? v.F, ga = v.pointsAgainst ?? v.goalsAgainst ?? v.A;
+    if (!(gp > 0) || isNaN(gf) || isNaN(ga)) continue;
+    const rec = { gp, gf, ga }, id = e.id ?? e.team?.id, nm = typeof e.team === "string" ? e.team : e.team?.displayName || e.team?.name;
+    if (id != null) out["id:" + id] = rec; if (nm) out["nm:" + String(nm).toLowerCase()] = rec; G += gf; P += gp;
+  }
+  if (P < 10) return null; out._avg = G / P; return out;
+}
 function teamRat(m, side) {
   const k = summKey(m), s = k && E.summ[k];
-  if (s && s.games) { const tid = side === "h" ? s.hid : s.aid; if (s.games[tid]?.length) return teamRatings(tid, s.games[tid]); }
-  return formOnly(side === "h" ? m.form_h : m.form_a);
+  let r = null;
+  if (s && s.games) { const tid = side === "h" ? s.hid : s.aid; if (s.games[tid]?.length) r = teamRatings(tid, s.games[tid]); }
+  if (!r) r = formOnly(side === "h" ? m.form_h : m.form_a);
+  const tab = s?.tab, tid = s && (side === "h" ? s.hid : s.aid), nm = String(side === "h" ? m.home : m.away).toLowerCase();
+  const t = tab && (tab["id:" + tid] || tab["nm:" + nm]);
+  if (t && t.gp >= 4) {                           // sezon gücü: lig ortalamasına göre hücum / savunma (az maçta ortalamaya çekilir)
+    const avg = tab._avg, aS = (t.gf + avg * 3) / (t.gp + 3) / avg, dS = (t.ga + avg * 3) / (t.gp + 3) / avg;
+    const w = clamp(t.gp / 15, .35, .7), lf = Math.sqrt(clamp(avg / ((CFG.avgH + CFG.avgA) / 2), .7, 1.4));
+    const att0 = r ? r.att : 1, def0 = r ? r.def : 1;
+    r = Object.assign({ n: 0, form: "" }, r || {}, { att: Math.exp(w * Math.log(aS) + (1 - w) * Math.log(att0)) * lf, def: Math.exp(w * Math.log(dS) + (1 - w) * Math.log(def0)) * lf,
+      season: { gp: t.gp, gf: t.gf, ga: t.ga, avg: +avg.toFixed(2) }, fromForm: false });
+  }
+  return r;
 }
 function ensurePre(m) {
   const k = summKey(m), s = k && E.summ[k], odds = Object.keys(m.odds || {}).length ? m.odds : (s?.odds || {});
@@ -1155,14 +1191,15 @@ async function summWorker() {   // maç öncesi: son maç skorları + oranlar (y
       const box = j.boxscore || j, l5 = j.lastFiveGames || box.lastFiveGames || [], games = {};
       for (const t of l5) games[t.team?.id] = (t.events || []).map(e => ({ homeTeamId: e.homeTeamId, homeTeamScore: e.homeTeamScore, awayTeamScore: e.awayTeamScore }));
       let odds = {}; for (const o of (j.odds || box.odds || j.pickcenter || box.pickcenter || [])) { odds = { ...parseOdds(o), ...odds }; }
-      E.summ[k] = { games, odds, hid, aid, ts: Date.now() };
+      let tab = null; try { tab = parseTable(j.standings || box.standings); } catch (e) { }
+      E.summ[k] = { games, odds, hid, aid, tab, v: 2, ts: Date.now() };
     }
     const cut = Date.now() - 2 * 86400000; for (const x in E.summ) if (E.summ[x].ts < cut || !x.includes(":")) delete E.summ[x];
     LS.set("summ", E.summ);
   } finally { E.summBusy = false; }
 }
 async function sofaDetails(live) {
-  if (hl("sofascore").streak >= 3 && E.cycle % 12) return;
+  if (hl("sofascore").streak >= 3 && E.cycle % 60) return;
   const cand = live.filter(m => m.eids && m.eids.sofascore && m.status !== "HT").sort((a, b) =>
     ((E.live.get(b.id)?.next["10"].p || .3) * 3 + (Date.now() - (b._dts || 0)) / 60000) - ((E.live.get(a.id)?.next["10"].p || .3) * 3 + (Date.now() - (a._dts || 0)) / 60000)).slice(0, 8);
   await Promise.all(cand.map(async m => { const sid = m.eids.sofascore;
@@ -1173,7 +1210,7 @@ async function sofaDetails(live) {
 }
 async function sofaEnrich(liveList) {
   const h = hl("sofascore"); if (h.disabled || !liveList.length) return;
-  if (hl("sofascore").streak >= 3 && E.cycle % 12) return;   // erişilemiyorsa seyrek dene
+  if (hl("sofascore").streak >= 3 && E.cycle % 60) return;   // erişilemiyorsa seyrek dene
   const d = await sget("/sport/football/events/live", 7000); if (!d) return;
   const evs = d.events || []; h.items_last = evs.length;
   for (const m of liveList) {
@@ -1215,8 +1252,14 @@ async function cycle() {
   const t0 = performance.now(); E.cycle++;
   E.tindex = E.tindex || new Map(); E.idx = E.idx || new Map();
   // 1) bütün kaynaklar aynı anda
-  const act = MSOURCES.filter(src => src.on() && (!src.every || E.cycle % src.every() === 0 || E.cycle === 1));
-  const res = await Promise.all(act.map(async src => [src.name, await src.live().catch(() => null)]));
+  // kaynaklar birbirini beklemez: her biri kendi hızında çekilir, gelen sonuç 2 sn içinde işlenir
+  for (const src of MSOURCES) {
+    if (!src.on() || E.srcBusy[src.name] || (src.every && E.cycle % src.every() !== 0 && E.cycle !== 1)) continue;
+    E.srcBusy[src.name] = true;
+    src.live().catch(() => null).then(L => { E.srcBuf[src.name] = L; }).finally(() => { E.srcBusy[src.name] = false; });
+  }
+  if (E.cycle === 1) await new Promise(r => setTimeout(r, 2500));
+  const res = Object.keys(E.srcBuf).map(k => [k, E.srcBuf[k]]); E.srcBuf = {};
   const before = new Map(); for (const m of E.matches.values()) if (isLive(m) || m.status === "NS") before.set(m.id, [m.sh, m.sa, m.status]);
   res.sort((x, y) => PRIO[x[0]] - PRIO[y[0]]);                     // düşük öncelik önce, yüksek öncelik en son yazar
   let anyOk = false;
@@ -1246,7 +1289,7 @@ async function cycle() {
     if (m.status === "FT") finish(m);
   }
   const live = [...E.matches.values()].filter(isLive);
-  await sofaDetails(live).catch(() => { });
+  if (!E.sdBusy) { E.sdBusy = true; sofaDetails(live).catch(() => { }).finally(() => { E.sdBusy = false; }); }
   for (const m of live) {
     const hist = E.hist.get(m.id) || []; E.hist.set(m.id, hist);
     const last = hist[hist.length - 1];
@@ -1256,12 +1299,12 @@ async function cycle() {
       if (m.minute < 15) logPred(m);
       let lv; try { lv = liveCompute(m, pre.params, hist); } catch (e) { console.error(e); continue; }
       calibrateLive(m, lv); E.live.set(m.id, lv);
-      const tr = E.track.get(m.id) || []; E.track.set(m.id, tr); tr.push([+lv.minute.toFixed(1), lv.next["10"].p, lv.pressure.h, lv.pressure.a]); if (tr.length > 240) tr.shift();
+      const tr = E.track.get(m.id) || []; E.track.set(m.id, tr); const lt = tr[tr.length - 1]; if (!lt || lv.minute - lt[0] >= .5 || lv.minute < lt[0]) { tr.push([+lv.minute.toFixed(1), lv.next["10"].p, lv.pressure.h, lv.pressure.a]); if (tr.length > 240) tr.shift(); }
       for (const r of Alarms.resolve(m, goals[m.id] || [])) emit("alarm_result", r);
       const a = Alarms.evaluate(m, lv, pre.params, hist); if (a) emit("alarm", a);
     }
   }
-  Calib.fit();
+  if (E.cycle % 5 === 1) Calib.fit();
   if (Date.now() - E.lastTomorrow > 15 * 60000) { E.lastTomorrow = Date.now(); loadTomorrow(); }
   summWorker();
   const cutoff = Date.now() / 1000 - 4 * 3600; for (const [k, m] of E.matches) if (m.status === "FT" && m.start_ts < cutoff) { E.matches.delete(k); E.hist.delete(k); E.track.delete(k); E.live.delete(k); }
@@ -1300,7 +1343,7 @@ const LocalAPI = {
   async fixtures(day) { const src = day ? await loadDay(day) : E.matches; const now = Date.now() / 1000;
     const L = [...src.values()].filter(m => m.status === "NS" && m.start_ts > now - 600).sort((a, b) => a.start_ts - b.start_ts || a.league.localeCompare(b.league));
     return deep(L.slice(0, 6000).map(m => { const pre = ensurePre(m), c = engCard(m), k = pre.markets;
-      c.mk = {}; for (const x of ["1X2", "OU2.5", "OU1.5", "OU3.5", "BTTS", "HTBTTS", "H2BTTS", "HTOU0.5", "HTOU1.5", "CRN9.5", "CRD4.5", "HTFT", "CS"]) c.mk[x] = k[x];
+      c.mk = {}; for (const x of ["1X2", "OU2.5", "OU1.5", "OU3.5", "BTTS", "HTBTTS", "H2BTTS", "HTOU0.5", "HTOU1.5", "CRN9.5", "CRD4.5", "HTFT", "CS", "TS"]) c.mk[x] = k[x];
       c.corner_exp = +(pre.params.cor_h + pre.params.cor_a).toFixed(2); c.odds = pre.odds; c.src = pre.params.lambda_src; c.form = [pre.rat_h?.form, pre.rat_a?.form]; return c; })); },
   async entriesFor(day, live) {
     const now = Date.now() / 1000, out = [];
@@ -1340,7 +1383,7 @@ async function localApi(u) {
 async function engineLoop() {
   try { await cycle(); } catch (e) { console.error(e); }
   try { if (window.onTick) onTick(LocalAPI.state()); } catch (e) { console.error(e); }
-  setTimeout(engineLoop, CFG.cycle);
+  setTimeout(engineLoop, Math.max(300, CFG.cycle - (E.cycleMs || 0)));
 }
 
 /* ───────── bağlantı testi (hangi kaynak bu hattan açılıyor?) ───────── */
@@ -1449,7 +1492,7 @@ function moon(p, size = 46, level = null) {
 const FIX = { "1X2": "Maç Sonucu", DC: "Çifte Şans", DNB: "Beraberlikte İade", BTTS: "Karşılıklı Gol (KG)",
   HT1X2: "İlk Yarı Sonucu", HTBTTS: "İlk Yarı KG", H2BTTS: "2. Yarı KG", H21X2: "2. Yarı Sonucu",
   BOTHHALVES: "İki Yarıda da Gol", HIGHHALF: "En Gollü Yarı", HTFT: "İY / MS", MG: "Toplam Gol Aralığı",
-  ODDEVEN: "Tek / Çift", CS: "Kesin Skor", NEXTGOAL: "Sıradaki Gol", CRN1X2: "Korner 1X2", CRD1X2: "Kart 1X2" };
+  ODDEVEN: "Tek / Çift", CS: "Kesin Skor (en olası)", TS: "Tahmini Skor", NEXTGOAL: "Sıradaki Gol", CRN1X2: "Korner 1X2", CRD1X2: "Kart 1X2" };
 function mlabel(k) {
   if (FIX[k]) return FIX[k];
   const m = k.match(/^(HTOU|H2OU|HOU|AOU|OU|HCRN|ACRN|CRN|HCRD|ACRD|CRD)([\d.]+)$/);
@@ -1620,6 +1663,7 @@ function paneMarkets(d) {
     ["İY / MS", ["HTFT"]],
     ["Korner", ["CRN_EXP", "CRN8.5", "CRN9.5", "CRN10.5", "CRN11.5", "CRN1X2", "HCRN4.5", "ACRN4.5"]],
     ["Kart", ["CRD_EXP", "CRD3.5", "CRD4.5", "CRD5.5"]],
+    ["Tahmini Skor", ["TS"]],
     ["Kesin Skor", ["CS"]],
   ];
   return `<div style="font-size:11px;color:var(--faint);margin:10px 2px">${isLive ? "Canlı olasılıklar (her 10 sn güncellenir). Gri sütun: maç önü." : "Maç önü olasılıklar."} Oran sütunu: bahis şirketi oranı varsa o, yoksa adil oran (1/p). <span class="v val" style="padding:1px 5px">DEĞER</span> = olasılık × oran > 1.03</div>
@@ -1669,7 +1713,10 @@ function panePre(d) {
       <div><small>Kaynak</small><b style="font-size:12px">${esc(p.lambda_src)}</b></div>
       <div><small>Korner beklentisi (${esc(p.cor_src)})</small><b>${pre2(p.cor_h)} / ${pre2(p.cor_a)}</b></div>
       <div><small>Kart beklentisi</small><b>${pre2(p.card_h + p.card_a)}</b></div>
-      <div><small>${lvCS ? "Maç önü en olası skorlar" : "En olası skorlar"}</small><b style="font-size:15px">${top3(pm.CS)}</b></div>
+      <div><small>Tahmini skor${lvCS ? " (maç önü)" : ""}</small><b>${top3(pm.TS)}</b></div>
+      ${lvCS ? `<div><small>Canlı tahmini final skor</small><b style="color:#f3efe0">${top3(d.live.markets.TS)}</b></div>` : ""}
+      ${rh?.season || ra?.season ? `<div><small>Sezon (O / A / Y) ${esc(m.home)}</small><b>${rh?.season ? rh.season.gp + " / " + rh.season.gf + " / " + rh.season.ga : "–"}</b></div><div><small>Sezon (O / A / Y) ${esc(m.away)}</small><b>${ra?.season ? ra.season.gp + " / " + ra.season.gf + " / " + ra.season.ga : "–"}</b></div>` : ""}
+      <div><small>${lvCS ? "Maç önü en olası kesin skorlar" : "En olası kesin skorlar"}</small><b style="font-size:15px">${top3(pm.CS)}</b></div>
       ${lvCS ? `<div><small>Canlı: en olası final skor (${esc(m.sh + "-" + m.sa)}, ${Math.floor(m.minute)}')</small><b style="font-size:15px;color:#f3efe0">${top3(lvCS)}</b></div>` : ""}</div></div>
     <div class="box"><h4>Form (son 5) & son 10 maç oranları</h4><div class="kv">
       <div><small>${esc(m.home)}</small><b>${fm(rh?.form)}</b></div><div><small>${esc(m.away)}</small><b>${fm(ra?.form)}</b></div>
