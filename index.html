@@ -233,6 +233,44 @@ table.acc td:first-child,table.acc th:first-child{text-align:left;color:var(--mo
 .step{display:flex;align-items:center;gap:12px}.step button{width:38px;height:38px;border-radius:12px;border:1px solid var(--line2);background:var(--panel2);color:var(--moon);font-size:20px}
 .step b{font-family:var(--disp);font-size:20px;color:var(--moon);min-width:26px;text-align:center}
 select.num{background:var(--panel);border:1px solid var(--line2);color:var(--moon);padding:8px 10px;border-radius:12px;font:500 13px var(--font)}
+
+/* ── Maçlar (Flashscore tarzı liste) ── */
+.dstrip{display:flex;overflow-x:auto;gap:0;margin:0 -16px 8px;padding:0 6px;border-bottom:1px solid var(--line);scrollbar-width:none}
+.dstrip::-webkit-scrollbar{display:none}
+.dstrip button{flex:1 0 auto;min-width:58px;background:none;border:0;color:var(--dim);font:700 11.5px var(--disp);padding:10px 6px 9px;cursor:pointer;line-height:1.35;border-bottom:3px solid transparent;letter-spacing:.03em}
+.dstrip button small{display:block;font:600 11px var(--font);color:var(--faint)}
+.dstrip button.on{color:var(--ember);border-bottom-color:var(--ember)} .dstrip button.on small{color:var(--ember)}
+.mtool{display:flex;gap:6px;align-items:center;margin:4px 0 10px}
+.mtool .search{flex:1;min-width:0}
+.lgsec{border-bottom:1px solid var(--line)}
+.lgbar{display:flex;align-items:center;gap:10px;padding:10px 12px;cursor:pointer;background:rgba(158,200,255,.035)}
+.lgbar .fl{font-size:20px;width:26px;text-align:center;line-height:1}
+.lgbar .nm{flex:1;min-width:0}
+.lgbar .nm b{display:block;font-size:13.5px;color:var(--moon);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lgbar .nm small{font-size:10.5px;color:var(--faint);letter-spacing:.08em;text-transform:uppercase}
+.lgbar .lc{background:var(--ember);color:#fff;font:800 11.5px var(--disp);min-width:24px;height:22px;border-radius:6px;display:grid;place-items:center;padding:0 6px}
+.lgbar .tc{color:var(--dim);font:700 12px var(--disp);min-width:22px;text-align:right}
+.lgbar .st,.mrow .st{background:none;border:0;color:var(--faint);font-size:18px;cursor:pointer;padding:0 2px;line-height:1}
+.st.on{color:var(--amber)!important}
+.lghead{padding:8px 12px;font:800 11px var(--disp);letter-spacing:.1em;color:var(--amber);background:rgba(255,190,92,.06);border-bottom:1px solid var(--line)}
+.lghead.o{color:var(--dim);background:rgba(0,0,0,.2)}
+.mrow{display:grid;grid-template-columns:46px 1fr auto 26px;align-items:center;gap:8px;padding:8px 12px;border-top:1px solid var(--line);cursor:pointer}
+.mrow .tm{font:700 12px var(--disp);color:var(--dim);text-align:center;line-height:1.2}
+.mrow .tm.lv{color:var(--ember)} .mrow .tm.lv::after{content:"";display:block;width:6px;height:6px;border-radius:50%;background:var(--ember);margin:3px auto 0;animation:blink 1.2s infinite}
+.mrow .tm.ft{color:var(--faint)}
+.mrow .tn{min-width:0;font-size:13.5px;line-height:1.55}
+.mrow .tn div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--silver)}
+.mrow .tn div.w{color:var(--moon);font-weight:800}
+.mrow .tn .pr{font-size:10.5px;color:var(--faint);line-height:1.3;margin-top:1px}
+.mrow .tn .pr b{color:var(--halo);font-weight:700}
+.mrow .sc{font:800 14px var(--disp);text-align:right;line-height:1.55;color:var(--moon)}
+.mrow .sc.lv{color:var(--ember)} .mrow .sc .h{display:block;font:600 10px var(--font);color:var(--faint)}
+.mrow.flash{animation:gflash 2.5s ease}
+@keyframes gflash{0%,40%{background:rgba(255,107,94,.28)}100%{background:transparent}}
+@keyframes blink{50%{opacity:.25}}
+.mlist{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.mcount{font-size:11.5px;color:var(--dim);display:flex;justify-content:space-between;margin:2px 2px 8px}
+.mcount b{color:var(--ember)}
 </style>
 </head>
 <body>
@@ -251,8 +289,27 @@ select.num{background:var(--panel);border:1px solid var(--line2);color:var(--moo
     <div class="hstat" id="hstat"></div>
   </header>
 
+
+  <!-- MAÇLAR (Flashscore tarzı) -->
+  <section class="view on" id="v-mac">
+    <div class="dstrip" id="mdays"></div>
+    <div class="mtool">
+      <button class="chip on" data-mf="all">Tümü</button><button class="chip" data-mf="live">🔴 Canlı</button><button class="chip" data-mf="ft">Bitenler</button>
+      <input class="search" id="mq" placeholder="Takım / lig ara…">
+    </div>
+    <div class="mcount" id="mcount"></div>
+    <div class="mlist" id="mlist"><div class="empty">Maçlar yükleniyor…</div></div>
+  </section>
+
+  <!-- FAVORİLER -->
+  <section class="view" id="v-fav">
+    <h2 class="sec">Favori maçlar</h2>
+    <div class="mlist" id="favm"></div>
+    <h2 class="sec">Favori ligler</h2>
+    <div class="mlist" id="favl"></div>
+  </section>
   <!-- CANLI -->
-  <section class="view on" id="v-live">
+  <section class="view" id="v-live">
     <div class="toolbar">
       <button class="chip on" data-f="all">Tümü</button>
       <button class="chip" data-f="alarm">⚠ Alarmlı</button>
@@ -276,6 +333,7 @@ select.num{background:var(--panel);border:1px solid var(--line2);color:var(--moo
 
   <!-- ALARMLAR -->
   <section class="view" id="v-alarm">
+    <div class="toolbar"><button class="chip" onclick="show('acc')">◎ İsabet raporu</button><button class="chip" onclick="show('fix')">☾ Tahmin bülteni (oranlar)</button></div>
     <h2 class="sec">Gol alarmı performansı</h2>
     <div class="kpis" id="akpi"></div>
     <h2 class="sec">Alarm akışı</h2>
@@ -322,11 +380,11 @@ select.num{background:var(--panel);border:1px solid var(--line2);color:var(--moo
 </div>
 
 <nav class="tabs"><div class="wrap">
-  <button class="on" data-v="live"><span class="ic">◐</span>Canlı</button>
-  <button data-v="fix"><span class="ic">☾</span>Bülten</button>
-  <button data-v="alarm"><span class="ic">⚠</span>Alarmlar<span class="badge" id="abadge" style="display:none"></span></button>
+  <button class="on" data-v="mac"><span class="ic">⚽</span>Maçlar</button>
+  <button data-v="live"><span class="ic">◐</span>Analiz</button>
+  <button data-v="fav"><span class="ic">★</span>Favoriler</button>
   <button data-v="cp"><span class="ic">✦</span>Kupon</button>
-  <button data-v="acc"><span class="ic">◎</span>İsabet</button>
+  <button data-v="alarm"><span class="ic">⚠</span>Alarm<span class="badge" id="abadge" style="display:none"></span></button>
 </div></nav>
 
 <div class="sheet" id="sheet"><div class="body" id="sbody"></div></div>
@@ -1345,6 +1403,17 @@ const LocalAPI = {
     return deep(L.slice(0, 6000).map(m => { const pre = ensurePre(m), c = engCard(m), k = pre.markets;
       c.mk = {}; for (const x of ["1X2", "OU2.5", "OU1.5", "OU3.5", "BTTS", "HTBTTS", "H2BTTS", "HTOU0.5", "HTOU1.5", "CRN9.5", "CRD4.5", "HTFT", "CS", "TS"]) c.mk[x] = k[x];
       c.corner_exp = +(pre.params.cor_h + pre.params.cor_a).toFixed(2); c.odds = pre.odds; c.src = pre.params.lambda_src; c.form = [pre.rat_h?.form, pre.rat_a?.form]; return c; })); },
+  async board(day) {           // Maçlar ekranı: o günün bütün maçları (canlı + biten + başlamamış)
+    const now = new Date(), d0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000 + day * 86400, d1 = d0 + 86400;
+    let src = day === 0 ? [...E.matches.values()] : [...(await loadDay(day)).values()];
+    if (day === 0 && E.tomorrow) src = src.concat([...E.tomorrow.values()].filter(m => m.start_ts < d1));
+    const seen = new Set(), L = [];
+    for (const m of src) { if (seen.has(m.id) || ["CANC"].includes(m.status)) continue; if (!isLive(m) && (m.start_ts < d0 - 3 * 3600 || m.start_ts >= d1)) continue; seen.add(m.id);
+      const pre = ensurePre(m), lv = E.live.get(m.id), ts = lv?.markets?.TS || pre.markets.TS, k = pre.markets["1X2"];
+      L.push({ id: m.id, home: m.home, away: m.away, league: m.league, country: m.country, status: m.status, minute: m.minute, sh: m.sh, sa: m.sa,
+        ht: m.ht_h != null ? [m.ht_h, m.ht_a] : null, start_ts: m.start_ts, red: m.stats?.red || null, ts: ts ? Object.keys(ts)[0] : null,
+        pk: k ? (k["1"] >= k.X && k["1"] >= k["2"] ? ["1", k["1"]] : k["2"] >= k.X ? ["2", k["2"]] : ["X", k.X]) : null, p10: lv ? lv.next["10"].p : null }); }
+    return deep(L); },
   async entriesFor(day, live) {
     const now = Date.now() / 1000, out = [];
     if (live) { for (const m of E.matches.values()) if (isLive(m) && E.live.get(m.id) && ["1H", "2H", "HT"].includes(m.status)) out.push({ match: m, markets: E.live.get(m.id).markets, odds: {} }); return out; }
@@ -1378,6 +1447,7 @@ async function localApi(u) {
   if (path === "/api/custom") return LocalAPI.custom({ n: +q.get("n") || 0, target: +q.get("target") || 3, maxLeg: +q.get("maxleg") || 1e9,
     groups: (q.get("groups") || "").split(",").filter(g => CM[g]), live: q.get("live") === "1" }, +q.get("bankroll") || 1000, +q.get("day") || 0);
   if (path === "/api/accuracy") return LocalAPI.accuracy();
+  if (path === "/api/board") return LocalAPI.board(+q.get("day") || 0);
   return {};
 }
 async function engineLoop() {
@@ -1450,7 +1520,7 @@ async function showConnTest() {
 /* LUNAGOL — istemci */
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const S = { live: [], health: {}, events: [], filter: "all", q: "", day: 0, open: null, openTab: "an",
-            fixtures: [], cycle: 0, cycleMs: 0, unseenAlarms: 0, view: "live" };
+            fixtures: [], cycle: 0, cycleMs: 0, unseenAlarms: 0, view: "mac" };
 const pct = (p, d = 0) => p == null ? "–" : (p * 100).toFixed(d) + "%";
 const fo = p => p ? (1 / p).toFixed(2) : "–";
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -1506,7 +1576,7 @@ const slabel = s => ({ O: "Üst", U: "Alt", Y: "Var", N: "Yok", YOK: "Gol yok", 
 async function api(u) { return localApi(u); }
 function onTick(d) {
   S.live = d.live; S.health = d.health; S.cycle = d.cycle; S.cycleMs = d.cycle_ms; S.primary = d.primary; connBanner();
-  header(); if (S.view === "live") renderLive();
+  header(); if (S.view === "live") renderLive(); if (S.view === "mac" || S.view === "fav") loadBoard();
   if (S.open) refreshSheet();
 }
 
@@ -1517,10 +1587,12 @@ function header() {
     return `<span class="pill src ${cls}" title="${esc(s.last_err)}">${s.name}${s.via && s.via !== "doğrudan" ? " ↺" : ""} ${s.blocked ? "⛔" : s.items_last ?? ""}</span>`; }).join("");
   const app = !!window.LunaApp;
   const nb = app ? "" : "Notification" in window ? (Notification.permission === "granted" ? "🔔" : "🔕 Bildirim aç") : "";
+  const ok = Object.values(h).some(x => x.success_rate != null && x.last_ok_ago_s != null && x.last_ok_ago_s < 30);
   $("#hstat").innerHTML = `<span class="pill live"><i></i>${S.live.length} canlı</span>
-    <span class="pill">⟳ ${S.cycle} · ${S.cycleMs}ms</span>${src}
-    ${nb ? `<button class="pill" onclick="askNotif()">${nb}</button>` : ""}
-    <button class="pill" id="wl" onclick="wakeToggle()">${wakeOn ? "🔆 Ekran açık" : "🔅 Ekranı açık tut"}</button>`;
+    <button class="pill" onclick="S.hdet=!S.hdet;header()" title="Kaynaklar">${ok ? "🟢" : "🟠"} ${S.hdet ? "▲" : "⋯"}</button>
+    ${S.hdet ? `<span class="pill">⟳ ${S.cycle} · ${S.cycleMs}ms</span>${src}` : ""}
+    ${nb ? `<button class="pill" onclick="askNotif()">${S.hdet ? nb : nb.slice(0, 2)}</button>` : ""}
+    <button class="pill" id="wl" onclick="wakeToggle()">${wakeOn ? "🔆" : "🔅"}${S.hdet ? (wakeOn ? " Ekran açık" : " Ekranı açık tut") : ""}</button>`;
 }
 
 /* ───────── canlı ───────── */
@@ -1846,7 +1918,7 @@ function onEvent(ev) {
 function show(v) {
   S.view = v; $$("nav.tabs button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
   $$(".view").forEach(s => s.classList.toggle("on", s.id === "v-" + v)); scrollTo(0, 0);
-  if (v === "live") renderLive(); if (v === "fix") loadFix(); if (v === "alarm") loadAlarms();
+  if (v === "live") renderLive(); if (v === "fix") loadFix(); if (v === "alarm") loadAlarms(); if (v === "mac" || v === "fav") loadBoard(true);
   if (v === "cp" && !$("#cps").innerHTML) loadCoupons(); if (v === "acc") loadAcc();
 }
 $$("nav.tabs button").forEach(b => b.onclick = () => show(b.dataset.v));
@@ -1858,6 +1930,110 @@ $("#q").oninput = e => { S.q = e.target.value.toLowerCase(); renderLive(); };
 $("#qf").oninput = renderFix;
 addEventListener("keydown", e => { if (e.key === "Escape") closeSheet(); });
 
+
+/* ───────── Maçlar ekranı (Flashscore tarzı) ───────── */
+const CTRY = {  // ülke / sıfat → [bayrak kodu, Türkçe ad]
+  turkey: ["TR", "Türkiye"], turkish: ["TR", "Türkiye"], "türkiye": ["TR", "Türkiye"], england: ["EN", "İngiltere"], english: ["EN", "İngiltere"], scotland: ["SC", "İskoçya"], scottish: ["SC", "İskoçya"], wales: ["WA", "Galler"], welsh: ["WA", "Galler"],
+  spain: ["ES", "İspanya"], spanish: ["ES", "İspanya"], germany: ["DE", "Almanya"], german: ["DE", "Almanya"], italy: ["IT", "İtalya"], italian: ["IT", "İtalya"], france: ["FR", "Fransa"], french: ["FR", "Fransa"],
+  netherlands: ["NL", "Hollanda"], dutch: ["NL", "Hollanda"], portugal: ["PT", "Portekiz"], portuguese: ["PT", "Portekiz"], belgium: ["BE", "Belçika"], belgian: ["BE", "Belçika"], switzerland: ["CH", "İsviçre"], swiss: ["CH", "İsviçre"],
+  austria: ["AT", "Avusturya"], austrian: ["AT", "Avusturya"], greece: ["GR", "Yunanistan"], greek: ["GR", "Yunanistan"], denmark: ["DK", "Danimarka"], danish: ["DK", "Danimarka"], sweden: ["SE", "İsveç"], swedish: ["SE", "İsveç"],
+  norway: ["NO", "Norveç"], norwegian: ["NO", "Norveç"], finland: ["FI", "Finlandiya"], poland: ["PL", "Polonya"], polish: ["PL", "Polonya"], czech: ["CZ", "Çekya"], "czech republic": ["CZ", "Çekya"], czechia: ["CZ", "Çekya"],
+  slovakia: ["SK", "Slovakya"], hungary: ["HU", "Macaristan"], romania: ["RO", "Romanya"], romanian: ["RO", "Romanya"], bulgaria: ["BG", "Bulgaristan"], serbia: ["RS", "Sırbistan"], croatia: ["HR", "Hırvatistan"], slovenia: ["SI", "Slovenya"],
+  ukraine: ["UA", "Ukrayna"], russia: ["RU", "Rusya"], russian: ["RU", "Rusya"], cyprus: ["CY", "Kıbrıs"], israel: ["IL", "İsrail"], ireland: ["IE", "İrlanda"], irish: ["IE", "İrlanda"], "northern ireland": ["NI", "K. İrlanda"], iceland: ["IS", "İzlanda"],
+  azerbaijan: ["AZ", "Azerbaycan"], georgia: ["GE", "Gürcistan"], usa: ["US", "ABD"], "united states": ["US", "ABD"], american: ["US", "ABD"], mexico: ["MX", "Meksika"], mexican: ["MX", "Meksika"], brazil: ["BR", "Brezilya"], brazilian: ["BR", "Brezilya"],
+  argentina: ["AR", "Arjantin"], argentine: ["AR", "Arjantin"], chile: ["CL", "Şili"], colombia: ["CO", "Kolombiya"], peru: ["PE", "Peru"], uruguay: ["UY", "Uruguay"], paraguay: ["PY", "Paraguay"], ecuador: ["EC", "Ekvador"], bolivia: ["BO", "Bolivya"], venezuela: ["VE", "Venezuela"],
+  japan: ["JP", "Japonya"], japanese: ["JP", "Japonya"], korea: ["KR", "G. Kore"], "south korea": ["KR", "G. Kore"], "korea republic": ["KR", "G. Kore"], china: ["CN", "Çin"], chinese: ["CN", "Çin"], australia: ["AU", "Avustralya"], australian: ["AU", "Avustralya"],
+  "saudi arabia": ["SA", "S. Arabistan"], saudi: ["SA", "S. Arabistan"], qatar: ["QA", "Katar"], uae: ["AE", "BAE"], "united arab emirates": ["AE", "BAE"], egypt: ["EG", "Mısır"], egyptian: ["EG", "Mısır"], morocco: ["MA", "Fas"], tunisia: ["TN", "Tunus"], algeria: ["DZ", "Cezayir"],
+  "south africa": ["ZA", "G. Afrika"], nigeria: ["NG", "Nijerya"], india: ["IN", "Hindistan"], indian: ["IN", "Hindistan"], indonesia: ["ID", "Endonezya"], thailand: ["TH", "Tayland"], iran: ["IR", "İran"], canada: ["CA", "Kanada"], canadian: ["CA", "Kanada"],
+  europe: ["EU", "Avrupa"], uefa: ["EU", "Avrupa"], world: ["WW", "Dünya"], international: ["WW", "Dünya"], fifa: ["WW", "Dünya"], africa: ["AF", "Afrika"], caf: ["AF", "Afrika"], asia: ["AS", "Asya"], afc: ["AS", "Asya"], "south america": ["SAM", "G. Amerika"], conmebol: ["SAM", "G. Amerika"], concacaf: ["NAM", "K. Amerika"] };
+const LGHINT = [[/premier league|championship|league one|league two|fa cup|efl/i, "england"], [/laliga|la liga|copa del rey|segunda/i, "spain"], [/bundesliga|dfb|3\. liga|regionalliga/i, "germany"], [/serie a|serie b|coppa italia/i, "italy"],
+  [/ligue 1|ligue 2|coupe de france/i, "france"], [/eredivisie|eerste divisie|keuken kampioen|knvb/i, "netherlands"], [/süper lig|super lig|1\. lig|tff/i, "turkey"], [/primeira|liga portugal/i, "portugal"], [/jupiler|pro league/i, "belgium"],
+  [/champions league|europa league|conference league|uefa|nations league/i, "europe"], [/libertadores|sudamericana/i, "south america"], [/mls|usl/i, "usa"], [/liga mx/i, "mexico"], [/caf /i, "africa"], [/friendly|world cup|international/i, "world"], [/saudi|roshn/i, "saudi arabia"], [/a-league/i, "australia"], [/j1|j\.league/i, "japan"], [/k league/i, "korea"], [/scottish|premiership/i, "scotland"]];
+const SPECIAL_FLAG = { EN: "🏴󠁧󠁢󠁥󠁮󠁧󠁿", SC: "🏴󠁧󠁢󠁳󠁣󠁴󠁿", WA: "🏴󠁧󠁢󠁷󠁬󠁳󠁿", NI: "🇬🇧", EU: "🇪🇺", WW: "🌍", AF: "🌍", AS: "🌏", SAM: "🌎", NAM: "🌎" };
+function ctryOf(c) {
+  const raw = String(c.country || "").trim(), lo = raw.toLowerCase(), lg = String(c.league || "");
+  let hit = CTRY[lo]; if (!hit) { const w = lg.toLowerCase().split(/\s+/); hit = CTRY[w[0]] || CTRY[(w[0] || "") + " " + (w[1] || "")]; }
+  if (!hit) for (const [re, k] of LGHINT) if (re.test(lg)) { hit = CTRY[k]; break; }
+  if (!hit) return { flag: "⚽", tr: raw || "Diğer" };
+  const code = hit[0], flag = SPECIAL_FLAG[code] || String.fromCodePoint(...[...code].map(ch => 0x1F1E6 + ch.charCodeAt(0) - 65));
+  return { flag, tr: hit[1] };
+}
+function cleanLeague(c) { const C = ctryOf(c); let l = String(c.league || "Futbol"); const w = l.split(/\s+/); if (w.length > 1 && CTRY[w[0].toLowerCase()]) l = w.slice(1).join(" "); return { ...C, league: l }; }
+const FAV_DEF = ["süper lig", "premier league", "laliga", "la liga", "bundesliga", "serie a", "ligue 1", "champions league", "europa league", "conference league"];
+const MS = { day: 0, f: "all", q: "", board: [], open: LS.get("lgopen", {}), favM: LS.get("favm", {}), favL: LS.get("favl", null), prev: {}, flash: {}, busy: false, last: 0 };
+if (!MS.favL) { MS.favL = {}; FAV_DEF.forEach(x => MS.favL[x] = 1); }
+const lgKey = c => (cleanLeague(c).tr + "|" + cleanLeague(c).league).toLowerCase();
+const isFavL = c => { const L = cleanLeague(c); return !!(MS.favL[lgKey(c)] || MS.favL[L.league.toLowerCase()]); };
+function mDays() {
+  const d = []; for (let i = 0; i < 7; i++) { const t = new Date(Date.now() + i * 86400000);
+    d.push(`<button class="${MS.day === i ? "on" : ""}" onclick="mSetDay(${i})">${i === 0 ? "BUGÜN" : GUN[t.getDay()].toUpperCase()}<small>${String(t.getDate()).padStart(2, "0")}.${String(t.getMonth() + 1).padStart(2, "0")}.</small></button>`); }
+  $("#mdays").innerHTML = d.join("");
+}
+function mSetDay(i) { MS.day = i; MS.board = []; mDays(); $("#mlist").innerHTML = `<div class="empty">Maçlar yükleniyor…</div>`; loadBoard(true); }
+async function loadBoard(force) {
+  if (MS.busy || (!force && MS.day > 0 && Date.now() - MS.last < 60000)) { renderBoard(); return; }
+  MS.busy = true; try { MS.board = await api("/api/board?day=" + MS.day); MS.last = Date.now(); } finally { MS.busy = false; }
+  renderBoard();
+}
+function mTime(c) {
+  if (c.status === "HT") return `<div class="tm lv">İY</div>`;
+  if (["1H", "2H", "ET"].includes(c.status)) { const m = Math.floor(c.minute) + 1; return `<div class="tm lv">${c.status === "1H" && m > 45 ? "45+" + (m - 45) : c.status === "2H" && m > 90 ? "90+" + (m - 90) : m}'</div>`; }
+  if (c.status === "PEN") return `<div class="tm lv">PEN</div>`;
+  if (c.status === "FT") return `<div class="tm ft">MS</div>`;
+  if (c.status === "PST") return `<div class="tm ft">ERT</div>`;
+  return `<div class="tm">${hhmm(c.start_ts)}</div>`;
+}
+function mRow(c) {
+  const live = isLive(c), ns = c.status === "NS" || c.status === "PST", fin = c.status === "FT";
+  const wH = fin && c.sh > c.sa, wA = fin && c.sa > c.sh, rc = n => n ? `<span class="rc"></span>`.repeat(n) : "";
+  const pr = c.ts ? `<div class="pr">${live ? "Canlı tahmin" : fin ? "Tahmin" : "Tahmin"} <b>${esc(c.ts)}</b>${c.pk ? ` · MS${c.pk[0]} %${Math.round(c.pk[1] * 100)}` : ""}${live && c.p10 != null ? ` · ${c.p10 >= .33 ? "🔥" : ""}10 dk gol %${Math.round(c.p10 * 100)}` : ""}</div>` : "";
+  return `<div class="mrow ${MS.flash[c.id] > Date.now() ? "flash" : ""}" onclick="openMatch('${c.id}')">${mTime(c)}
+    <div class="tn"><div class="${wH ? "w" : ""}">${esc(c.home)}${rc(c.red && c.red[0])}</div><div class="${wA ? "w" : ""}">${esc(c.away)}${rc(c.red && c.red[1])}</div>${pr}</div>
+    <div class="sc ${live ? "lv" : ""}">${ns ? "" : `${c.sh}<br>${c.sa}`}${c.ht && !ns ? `<span class="h">(${c.ht[0]}-${c.ht[1]})</span>` : ""}</div>
+    <button class="st ${MS.favM[c.id] ? "on" : ""}" onclick="event.stopPropagation();favMatch('${c.id}')">${MS.favM[c.id] ? "★" : "☆"}</button></div>`;
+}
+function groupLeagues(L) {
+  const G = new Map(); for (const c of L) { const k = lgKey(c); if (!G.has(k)) G.set(k, { k, info: cleanLeague(c), fav: isFavL(c), list: [] }); G.get(k).list.push(c); }
+  const arr = [...G.values()]; arr.forEach(g => { g.list.sort((a, b) => a.start_ts - b.start_ts || a.home.localeCompare(b.home)); g.live = g.list.filter(isLive).length; });
+  const favOrder = k => { const i = FAV_DEF.findIndex(x => k.includes(x)); return i < 0 ? 99 : i; };
+  arr.sort((a, b) => (b.fav - a.fav) || (a.fav ? favOrder(a.k) - favOrder(b.k) : 0) || a.info.tr.localeCompare(b.info.tr, "tr") || a.info.league.localeCompare(b.info.league, "tr"));
+  return arr;
+}
+function lgSec(g, forceOpen) {
+  const open = forceOpen || (MS.open[g.k] ?? (g.fav || g.live > 0 || MS.f !== "all" || !!MS.q));
+  return `<div class="lgsec"><div class="lgbar" onclick="toggleLg('${esc(g.k).replace(/'/g, "\\'")}', ${open ? 0 : 1})"><span class="fl">${g.info.flag}</span>
+    <div class="nm"><b>${esc(g.info.league)}</b><small>${esc(g.info.tr)}</small></div>
+    ${g.live ? `<span class="lc">${g.live}</span>` : ""}<span class="tc">${g.list.length}</span>
+    <button class="st ${g.fav ? "on" : ""}" onclick="event.stopPropagation();favLeague('${esc(g.k).replace(/'/g, "\\'")}')">${g.fav ? "★" : "☆"}</button></div>
+    ${open ? g.list.map(mRow).join("") : ""}</div>`;
+}
+function renderBoard() {
+  if (S.view !== "mac" && S.view !== "fav") return;
+  const now = Date.now();
+  for (const c of MS.board) { const p = MS.prev[c.id]; if (p && (c.sh + c.sa > p)) MS.flash[c.id] = now + 2500; MS.prev[c.id] = c.sh + c.sa; }
+  if (S.view === "fav") return renderFav();
+  const q = MS.q; let L = MS.board.filter(c => !q || (c.home + " " + c.away + " " + c.league + " " + cleanLeague(c).tr).toLowerCase().includes(q));
+  const nLive = L.filter(isLive).length;
+  if (MS.f === "live") L = L.filter(isLive); else if (MS.f === "ft") L = L.filter(c => c.status === "FT");
+  $("#mcount").innerHTML = `<span>${MS.day === 0 ? `<b>${nLive}</b> canlı · ` : ""}${L.length} maç</span><span>${S.primary && S.primary !== "—" ? "kaynak: " + esc(S.primary) : ""}</span>`;
+  if (!L.length) { $("#mlist").innerHTML = `<div class="empty">${MS.busy || !MS.last ? "Maçlar yükleniyor…" : "Bu seçimde maç yok."}</div>`; return; }
+  const G = groupLeagues(L), fav = G.filter(g => g.fav), oth = G.filter(g => !g.fav);
+  $("#mlist").innerHTML = (fav.length ? `<div class="lghead">FAVORİ LİG / KUPALAR</div>` + fav.map(g => lgSec(g)).join("") : "") +
+    (oth.length ? `<div class="lghead o">DİĞER LİG / KUPALAR [A-Z]</div>` + oth.map(g => lgSec(g)).join("") : "");
+}
+function renderFav() {
+  const M = MS.board.filter(c => MS.favM[c.id]);
+  $("#favm").innerHTML = M.length ? M.map(mRow).join("") : `<div class="empty">Maçların yanındaki ☆ ile favori ekle.</div>`;
+  const G = groupLeagues(MS.board.filter(isFavL));
+  $("#favl").innerHTML = G.length ? G.map(g => lgSec(g, true)).join("") : `<div class="empty">Bugün favori liglerinde maç yok.</div>`;
+}
+function toggleLg(k, v) { MS.open[k] = !!v; LS.set("lgopen", MS.open); renderBoard(); }
+function favMatch(id) { if (MS.favM[id]) delete MS.favM[id]; else MS.favM[id] = Date.now(); LS.set("favm", MS.favM); renderBoard(); }
+function favLeague(k) { const c = MS.board.find(x => lgKey(x) === k), L = c ? cleanLeague(c).league.toLowerCase() : "";
+  if (MS.favL[k] || MS.favL[L]) { delete MS.favL[k]; delete MS.favL[L]; } else MS.favL[k] = 1; LS.set("favl", MS.favL); renderBoard(); }
+$$("[data-mf]").forEach(b => b.onclick = () => { MS.f = b.dataset.mf; $$("[data-mf]").forEach(x => x.classList.toggle("on", x === b)); renderBoard(); });
+$("#mq").oninput = e => { MS.q = e.target.value.toLowerCase().trim(); renderBoard(); };
+setTimeout(mDays, 0);
 setInterval(() => { if (S.view === "fix") loadFix(); }, 60000);
 engineLoop();
 if ("serviceWorker" in navigator && !window.LunaNative) navigator.serviceWorker.register("sw.js").catch(() => {});
